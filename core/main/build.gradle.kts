@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
@@ -7,15 +9,27 @@ plugins {
 }
 
 kotlin {
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            group("jvmCommon") {
+                withAndroidTarget()
+                withJvm()
+            }
+        }
+    }
     androidTarget()
+    jvm("desktop") {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_21)
+        }
+    }
     // iosX64()
     // iosArm64()
     // iosSimulatorArm64()
     sourceSets {
-        commonMain {
+        val commonMain by getting {
             dependencies {
-                implementation(projects.i18n)
-
                 // Logging
                 api(libs.bundles.logging)
 
@@ -30,7 +44,8 @@ kotlin {
                 implementation(libs.jsoup)
             }
         }
-        androidMain {
+        val jvmCommonMain by getting {
+            kotlin.srcDir("src/jvmCommon/kotlin")
             dependencies {
                 // Dependency injection
                 api(project.dependencies.platform(libs.koin.bom))
@@ -43,6 +58,11 @@ kotlin {
                 api(libs.okhttp.dnsoverhttps)
                 api(libs.okhttp.brotli)
                 api(libs.okhttp.zstd)
+            }
+        }
+        val androidMain by getting {
+            dependencies {
+                implementation(projects.i18n)
 
                 api(androidx.preference)
 
@@ -51,6 +71,11 @@ kotlin {
                 api(libs.unifile)
 
                 implementation(libs.libarchive)
+            }
+        }
+        val desktopMain by getting {
+            dependencies {
+                implementation(projects.androidcompat)
             }
         }
         // iosMain {

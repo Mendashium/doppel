@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.network.interceptor
 
-import android.os.SystemClock
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import okhttp3.Interceptor
@@ -43,7 +42,7 @@ private class RateLimitInterceptor(
         }
 
         synchronized(requestQueue) {
-            val now = SystemClock.elapsedRealtime()
+            val now = elapsedRealtimeMs()
             val waitTime = if (requestQueue.size < permits) {
                 0
             } else {
