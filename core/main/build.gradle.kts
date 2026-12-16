@@ -76,6 +76,7 @@ kotlin {
         val desktopMain by getting {
             dependencies {
                 implementation(projects.androidcompat)
+                implementation(libs.conscrypt.openjdk)
             }
         }
         // iosMain {

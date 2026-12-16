@@ -2,12 +2,16 @@ package eu.kanade.tachiyomi.network
 
 import android.content.Context
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+import eu.kanade.tachiyomi.network.interceptor.DesktopCloudflareSolverRegistry
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import java.io.File
+import java.security.Security
 import java.util.concurrent.TimeUnit
 import okhttp3.Cache
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import org.conscrypt.Conscrypt
 
 class NetworkHelper(
     val context: Context,
@@ -18,6 +22,7 @@ class NetworkHelper(
     val cookieJar = DesktopCookieJar()
 
     val client: OkHttpClient = run {
+        ensureConscryptInstalled()
         val builder = OkHttpClient.Builder()
             .cookieJar(cookieJar)
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -31,6 +36,18 @@ class NetworkHelper(
             )
             .addInterceptor(UncaughtExceptionInterceptor())
             .addInterceptor(UserAgentInterceptor(::defaultUserAgent))
+            .addInterceptor(
+                Interceptor { chain ->
+                    val req = chain.request()
+                    val solvedHostUa = DesktopCloudflareSolverRegistry.userAgentForHost(req.url.host)
+                    val nextReq = if (solvedHostUa != null) {
+                        req.newBuilder().header("User-Agent", solvedHostUa).build()
+                    } else {
+                        req
+                    }
+                    chain.proceed(nextReq)
+                },
+            )
 
         block(builder)
 
@@ -62,4 +79,23 @@ class NetworkHelper(
 
     val defaultUserAgent
         get() = preferences.defaultUserAgent().get().replace("\n", " ").trim()
+
+    companion object {
+        @Volatile
+        private var conscryptInstalled = false
+
+        private fun ensureConscryptInstalled() {
+            if (conscryptInstalled) return
+            synchronized(this) {
+                if (!conscryptInstalled) {
+                    runCatching {
+                        if (Security.getProvider("Conscrypt") == null) {
+                            Security.insertProviderAt(Conscrypt.newProvider(), 1)
+                        }
+                    }
+                    conscryptInstalled = true
+                }
+            }
+        }
+    }
 }
