@@ -1,0 +1,167 @@
+import kotlin.Boolean;
+
+CREATE TABLE extension_repo (
+    base_url TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    short_name TEXT,
+    website TEXT NOT NULL,
+    signing_key_fingerprint TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE trusted_extension (
+    pkg_name TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    version_name TEXT NOT NULL,
+    version_code INTEGER NOT NULL,
+    lib_version REAL NOT NULL,
+    signature_fingerprint TEXT NOT NULL,
+    repo_url TEXT NOT NULL,
+    installed_at INTEGER NOT NULL
+);
+
+CREATE TABLE manga (
+    _id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    source INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT,
+    author TEXT,
+    description TEXT,
+    genres TEXT,
+    status INTEGER NOT NULL DEFAULT 0,
+    thumbnail_url TEXT,
+    favorite INTEGER AS Boolean NOT NULL DEFAULT 0,
+    last_update INTEGER NOT NULL DEFAULT 0,
+    date_added INTEGER NOT NULL DEFAULT 0,
+    initialized INTEGER AS Boolean NOT NULL DEFAULT 0,
+    UNIQUE(source, url)
+);
+
+CREATE INDEX idx_manga_favorite ON manga(favorite) WHERE favorite = 1;
+
+CREATE TABLE chapter (
+    _id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    manga_id INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    name TEXT NOT NULL,
+    scanlator TEXT,
+    read INTEGER AS Boolean NOT NULL DEFAULT 0,
+    bookmark INTEGER AS Boolean NOT NULL DEFAULT 0,
+    last_page_read INTEGER NOT NULL DEFAULT 0,
+    chapter_number REAL NOT NULL DEFAULT -1.0,
+    source_order INTEGER NOT NULL DEFAULT 0,
+    date_fetch INTEGER NOT NULL DEFAULT 0,
+    date_upload INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(manga_id, url),
+    FOREIGN KEY(manga_id) REFERENCES manga(_id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_chapter_manga_id ON chapter(manga_id);
+
+-- Extension repositories
+selectAllRepos:
+SELECT * FROM extension_repo ORDER BY name ASC;
+
+selectRepoByUrl:
+SELECT * FROM extension_repo WHERE base_url = :base_url;
+
+upsertRepo:
+INSERT INTO extension_repo(base_url, name, short_name, website, signing_key_fingerprint)
+VALUES (:base_url, :name, :short_name, :website, :signing_key_fingerprint)
+ON CONFLICT(base_url) DO UPDATE SET
+    name = excluded.name,
+    short_name = excluded.short_name,
+    website = excluded.website,
+    signing_key_fingerprint = excluded.signing_key_fingerprint;
+
+deleteRepo:
+DELETE FROM extension_repo WHERE base_url = :base_url;
+
+-- Trusted / installed extensions
+selectAllInstalledExtensions:
+SELECT * FROM trusted_extension ORDER BY name ASC;
+
+selectInstalledExtension:
+SELECT * FROM trusted_extension WHERE pkg_name = :pkg_name;
+
+upsertInstalledExtension:
+INSERT INTO trusted_extension(pkg_name, name, version_name, version_code, lib_version, signature_fingerprint, repo_url, installed_at)
+VALUES (:pkg_name, :name, :version_name, :version_code, :lib_version, :signature_fingerprint, :repo_url, :installed_at)
+ON CONFLICT(pkg_name) DO UPDATE SET
+    name = excluded.name,
+    version_name = excluded.version_name,
+    version_code = excluded.version_code,
+    lib_version = excluded.lib_version,
+    signature_fingerprint = excluded.signature_fingerprint,
+    repo_url = excluded.repo_url,
+    installed_at = excluded.installed_at;
+
+deleteInstalledExtension:
+DELETE FROM trusted_extension WHERE pkg_name = :pkg_name;
+
+-- Manga
+selectFavoriteMangas:
+SELECT * FROM manga WHERE favorite = 1 ORDER BY title COLLATE NOCASE ASC;
+
+selectMangaById:
+SELECT * FROM manga WHERE _id = :id;
+
+selectMangaBySourceAndUrl:
+SELECT * FROM manga WHERE source = :source AND url = :url;
+
+upsertMangaFromBrowse:
+INSERT INTO manga(source, url, title, artist, author, description, genres, status, thumbnail_url, favorite, last_update, date_added, initialized)
+VALUES (:source, :url, :title, :artist, :author, :description, :genres, :status, :thumbnail_url, :favorite, :last_update, :date_added, :initialized)
+ON CONFLICT(source, url) DO UPDATE SET
+    title = excluded.title,
+    artist = COALESCE(excluded.artist, manga.artist),
+    author = COALESCE(excluded.author, manga.author),
+    description = COALESCE(excluded.description, manga.description),
+    genres = COALESCE(excluded.genres, manga.genres),
+    status = CASE WHEN excluded.initialized = 1 THEN excluded.status ELSE manga.status END,
+    thumbnail_url = COALESCE(excluded.thumbnail_url, manga.thumbnail_url),
+    last_update = CASE WHEN excluded.last_update > 0 THEN excluded.last_update ELSE manga.last_update END,
+    initialized = CASE WHEN excluded.initialized = 1 THEN 1 ELSE manga.initialized END;
+
+setMangaFavorite:
+UPDATE manga
+SET favorite = :favorite,
+    date_added = CASE WHEN :favorite = 1 AND date_added = 0 THEN :date_added ELSE date_added END
+WHERE _id = :id;
+
+-- Chapters
+selectChaptersByMangaId:
+SELECT * FROM chapter WHERE manga_id = :manga_id ORDER BY source_order ASC, _id ASC;
+
+selectChapterById:
+SELECT * FROM chapter WHERE _id = :id;
+
+upsertChapter:
+INSERT INTO chapter(manga_id, url, name, scanlator, read, bookmark, last_page_read, chapter_number, source_order, date_fetch, date_upload)
+VALUES (:manga_id, :url, :name, :scanlator, 0, 0, 0, :chapter_number, :source_order, :date_fetch, :date_upload)
+ON CONFLICT(manga_id, url) DO UPDATE SET
+    name = excluded.name,
+    scanlator = excluded.scanlator,
+    chapter_number = excluded.chapter_number,
+    source_order = excluded.source_order,
+    date_upload = excluded.date_upload;
+
+updateChapterProgress:
+UPDATE chapter
+SET last_page_read = :last_page_read,
+    read = :read
+WHERE _id = :id;
+
+updateChapterBookmark:
+UPDATE chapter
+SET bookmark = :bookmark
+WHERE _id = :id;
+
+selectLibraryChapterStats:
+SELECT
+    manga_id,
+    COUNT(*) AS total_count,
+    SUM(CASE WHEN read = 0 THEN 1 ELSE 0 END) AS unread_count,
+    MAX(CASE WHEN last_page_read > 0 THEN _id ELSE NULL END) AS resume_chapter_id
+FROM chapter
+GROUP BY manga_id;

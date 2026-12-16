@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("yokai.android.library")
     kotlin("multiplatform")
@@ -6,10 +8,17 @@ plugins {
 
 kotlin {
     androidTarget()
+    jvm("desktop") {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_21)
+        }
+    }
     sourceSets {
         commonMain {
             dependencies {
-                implementation(projects.source.api)
+                api(projects.source.api)
+                implementation(project.dependencies.enforcedPlatform(kotlinx.coroutines.bom))
+                implementation(kotlinx.coroutines.core)
             }
         }
         commonTest {

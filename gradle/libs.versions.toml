@@ -95,6 +95,7 @@ sqlite-android = { module = "com.github.requery:sqlite-android", version = "3.49
 
 sqldelight-coroutines = { module = "app.cash.sqldelight:coroutines-extensions", version.ref = "sqldelight" }
 sqldelight-android-driver = { module = "app.cash.sqldelight:android-driver", version.ref = "sqldelight" }
+sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", version.ref = "sqldelight" }
 sqldelight-android-paging = { module = "app.cash.sqldelight:androidx-paging3-extensions", version.ref = "sqldelight" }
 sqldelight-dialects-sql = { module = "app.cash.sqldelight:sqlite-3-38-dialect", version.ref = "sqldelight" }
 
@@ -126,6 +127,9 @@ kotlin-logging = { module = "io.github.oshai:kotlin-logging-jvm", version = "8.0
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version = "2.0.17" }
 jcef = { module = "org.jetbrains.intellij.deps.jcef:jcef", version.ref = "jcef" }
 commons-compress = { module = "org.apache.commons:commons-compress", version = "1.28.0" }
+compose-desktop-win = { module = "org.jetbrains.compose.desktop:desktop-jvm-windows-x64", version = "1.13.0" }
+compose-desktop-material3 = { module = "org.jetbrains.compose.material3:material3-desktop", version = "1.13.0" }
+compose-desktop-icons = { module = "org.jetbrains.compose.material:material-icons-extended-desktop", version = "1.7.3" }
 
 [plugins]
 aboutlibraries = { id = "com.mikepenz.aboutlibraries.plugin", version.ref = "aboutlibraries" }
