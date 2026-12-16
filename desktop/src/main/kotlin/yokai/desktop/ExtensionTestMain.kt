@@ -8,11 +8,13 @@ import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.network.awaitSuccess
+import eu.kanade.tachiyomi.network.interceptor.DesktopCloudflareSolverRegistry
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.online.HttpSource
 import java.io.File
 import java.nio.file.Paths
+import kotlin.system.exitProcess
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -31,11 +33,22 @@ private const val DEFAULT_REPO_ROOT = "https://github.com/keiyoushi/extensions/r
 class DesktopApplication : Application()
 
 @OptIn(ExperimentalSerializationApi::class)
-fun main(args: Array<String>) = runBlocking {
+fun main(args: Array<String>) {
     val testRoot = Paths.get("build", "stage1-androidcompat").toAbsolutePath()
+    val cefRoot = Paths.get("build", "jcef").toAbsolutePath()
+    val cefCache = Paths.get("build", "jcef-cache").toAbsolutePath()
     val outputDir = File("build", "stage1-pages").apply { mkdirs() }
 
-    AndroidCompatInitializer(testRoot).init()
+    val cefManager = DesktopCefManager(cefRoot, cefCache).apply {
+        registerHooks()
+        if (!args.contains("--list")) {
+            ensureInitialized()
+        }
+    }
+    DesktopCloudflareSolverRegistry.solver = DesktopCloudflareSolverImpl(cefManager)
+
+    runBlocking {
+        AndroidCompatInitializer(testRoot).init()
 
     val app = DesktopApplication()
     val koinApp = startKoin {
@@ -120,13 +133,7 @@ fun main(args: Array<String>) = runBlocking {
 
                 val searchPage = if (query.isNotBlank()) {
                     println("  Searching for \"$query\" ...")
-                    val filters = try {
-                        source.getFilterList()
-                    } catch (e: LinkageError) {
-                        println("  Warning: getFilterList() threw ${e::class.java.simpleName} (${e.message}); falling back to empty FilterList")
-                        FilterList()
-                    }
-                    source.getSearchManga(1, query, filters)
+                    source.getSearchManga(1, query, source.getFilterList())
                 } else {
                     println("  Fetching popular manga ...")
                     source.getPopularManga(1)
@@ -178,6 +185,8 @@ fun main(args: Array<String>) = runBlocking {
             }
         }
     } finally {
+        DesktopCloudflareSolverRegistry.solver = null
+        cefManager.shutdown()
         runCatching {
             val client = koinApp.koin.get<NetworkHelper>().client
             client.dispatcher.executorService.shutdown()
@@ -186,6 +195,8 @@ fun main(args: Array<String>) = runBlocking {
         }
         stopKoin()
     }
+    }
+    exitProcess(0)
 }
 
 private data class TestTarget(val label: String, val pkgName: String, val query: String)
@@ -215,13 +226,14 @@ private fun parseTargets(
     val nonCfQuery = "naruto"
 
     val cfPkg = listOf(
-        "eu.kanade.tachiyomi.extension.en.manhuaus",
+        "eu.kanade.tachiyomi.extension.en.aquamanga",
         "eu.kanade.tachiyomi.extension.en.asurascans",
+        "eu.kanade.tachiyomi.extension.en.manhuaus",
     ).firstOrNull { pkg -> index.any { it.packageName == pkg } }
-        ?: "eu.kanade.tachiyomi.extension.en.manhuaus"
+        ?: "eu.kanade.tachiyomi.extension.en.aquamanga"
 
     return listOf(
         TestTarget("No-Cloudflare", nonCfPkg, nonCfQuery),
-        TestTarget("Cloudflare-Check", cfPkg, "martial"),
+        TestTarget("FilterGroup-And-Madara", cfPkg, "martial"),
     )
 }

@@ -54,6 +54,7 @@ import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.FieldVisitor
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import xyz.nulldev.androidcompat.io.AndroidFiles
@@ -79,6 +80,38 @@ class DesktopExtensionLoader(
         private const val METADATA_EXTENSION_LIB = "tachiyomix.extensionLib"
         private const val LIB_VERSION_MIN = 1.3
         private const val LIB_VERSION_MAX = 1.6
+        private const val TRANSLATOR_VERSION = "2"
+
+        private val CONCRETE_FILTER_TARGETS: Map<String, List<String>> = mapOf(
+            "eu/kanade/tachiyomi/source/model/Filter\$Group" to listOf(
+                "(Ljava/lang/String;Ljava/util/List;)V",
+            ),
+            "eu/kanade/tachiyomi/source/model/Filter\$Select" to listOf(
+                "(Ljava/lang/String;[Ljava/lang/Object;I)V",
+                "(Ljava/lang/String;[Ljava/lang/Object;IILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+            ),
+            "eu/kanade/tachiyomi/source/model/Filter\$Text" to listOf(
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                "(Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+            ),
+            "eu/kanade/tachiyomi/source/model/Filter\$CheckBox" to listOf(
+                "(Ljava/lang/String;Z)V",
+                "(Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+            ),
+            "eu/kanade/tachiyomi/source/model/Filter\$TriState" to listOf(
+                "(Ljava/lang/String;I)V",
+                "(Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+            ),
+            "eu/kanade/tachiyomi/source/model/Filter\$Sort" to listOf(
+                "(Ljava/lang/String;[Ljava/lang/String;Leu/kanade/tachiyomi/source/model/Filter\$Sort\$Selection;)V",
+                "(Ljava/lang/String;[Ljava/lang/String;Leu/kanade/tachiyomi/source/model/Filter\$Sort\$Selection;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+            ),
+        )
+
+        private fun concreteFilterInternalName(abstractFilterInternalName: String): String {
+            val simple = abstractFilterInternalName.substringAfterLast('$')
+            return "yokai/desktop/compat/ConcreteFilter\$$simple"
+        }
     }
 
     suspend fun downloadAndLoad(pkgName: String, apkUrl: String, forceRedownload: Boolean = false): LoadedExtension {
@@ -126,9 +159,16 @@ class DesktopExtensionLoader(
         val rawSourceClasses = metaBundle.getString(METADATA_SOURCE_CLASS)
             ?: error("Missing $METADATA_SOURCE_CLASS metadata in $pkgName")
 
-        if (!jarFile.exists() || jarFile.length() == 0L) {
+        val jarVersionFile = File(apkFile.parentFile, "translated.version")
+        val cacheValid = jarFile.exists() &&
+            jarFile.length() > 0L &&
+            jarVersionFile.exists() &&
+            jarVersionFile.readText().trim() == TRANSLATOR_VERSION
+
+        if (!cacheValid) {
             println("  Translating classes.dex -> ${jarFile.name} ...")
             dexToJar(apkFile.toPath(), jarFile.toPath())
+            jarVersionFile.writeText(TRANSLATOR_VERSION)
         } else {
             println("  Using cached JAR: ${jarFile.absolutePath}")
         }
@@ -232,7 +272,7 @@ class DesktopExtensionLoader(
             error("dex2jar failed for $apkPath; see $errorFile")
         }
 
-        fixSimpleDateFormatInJar(jarPath)
+        patchTranslatedJar(jarPath)
         copyAssetsFromApkToJar(apkPath, jarPath)
     }
 
@@ -281,13 +321,53 @@ class DesktopExtensionLoader(
             }
         }
 
-        private fun generateOptionalSourceStub(name: String): ByteArray? = when (name) {
-            "eu.kanade.tachiyomi.source.model.SManga\$ContentRating",
-            "eu.kanade.tachiyomi.source.model.SManga\$ReadingMode",
-            "eu.kanade.tachiyomi.source.model.SManga\$Tracker",
+        private fun generateOptionalSourceStub(name: String): ByteArray? = when {
+            name == "eu.kanade.tachiyomi.source.model.SManga\$ContentRating" ||
+                name == "eu.kanade.tachiyomi.source.model.SManga\$ReadingMode" ||
+                name == "eu.kanade.tachiyomi.source.model.SManga\$Tracker"
             -> buildEnumStub(name.replace('.', '/'))
-            "eu.kanade.tachiyomi.source.model.SChapter\$Thumbnail" -> buildThumbnailStub(name.replace('.', '/'))
+            name == "eu.kanade.tachiyomi.source.model.SChapter\$Thumbnail" -> buildThumbnailStub(name.replace('.', '/'))
+            name.startsWith("yokai.desktop.compat.ConcreteFilter\$") -> {
+                val simple = name.substringAfterLast('$')
+                val superInternal = "eu/kanade/tachiyomi/source/model/Filter\$$simple"
+                val ctors = CONCRETE_FILTER_TARGETS[superInternal] ?: return null
+                buildConcreteFilterStub(name.replace('.', '/'), superInternal, ctors)
+            }
             else -> null
+        }
+
+        private fun buildConcreteFilterStub(
+            internalName: String,
+            superInternalName: String,
+            ctorDescriptors: List<String>,
+        ): ByteArray {
+            val cw = ClassWriter(ClassWriter.COMPUTE_MAXS)
+            cw.visit(
+                Opcodes.V17,
+                Opcodes.ACC_PUBLIC or Opcodes.ACC_SUPER,
+                internalName,
+                null,
+                superInternalName,
+                null,
+            )
+            for (desc in ctorDescriptors) {
+                cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", desc, null, null).apply {
+                    visitCode()
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    var slot = 1
+                    val argTypes = Type.getArgumentTypes(desc)
+                    for (t in argTypes) {
+                        visitVarInsn(t.getOpcode(Opcodes.ILOAD), slot)
+                        slot += t.size
+                    }
+                    visitMethodInsn(Opcodes.INVOKESPECIAL, superInternalName, "<init>", desc, false)
+                    visitInsn(Opcodes.RETURN)
+                    visitMaxs(slot, slot)
+                    visitEnd()
+                }
+            }
+            cw.visitEnd()
+            return cw.toByteArray()
         }
 
         private fun buildEnumStub(internalName: String): ByteArray {
@@ -514,115 +594,202 @@ class DesktopExtensionLoader(
     }
 
     /**
-     * Rewrites java/text/SimpleDateFormat references in extension bytecode to AndroidCompat's
-     * ICU4J-backed implementation (adapted from Suwayomi-Server BytecodeEditor, MPL 2.0).
+     * Post-dex2jar ASM pass:
+     * 1. Collects all classes instantiated directly via `NEW` and clears `ACC_ABSTRACT` on any non-interface
+     *    JAR class in that set (fixing R8/dex2jar artifacts like Mangabat `l2`).
+     * 2. Rewrites `java/text/SimpleDateFormat` references to AndroidCompat's ICU4J-backed replacement
+     *    (adapted from Suwayomi-Server BytecodeEditor, MPL 2.0).
+     * 3. Rewrites direct `new Filter$Group(...)` (and other instantiations of abstract Filter subclasses
+     *    from extensions-lib 1.6) to concrete subclasses generated in `ExtensionClassLoader`, leaving
+     *    `super.<init>()` inside genuine subclasses untouched.
      */
-    private fun fixSimpleDateFormatInJar(jarFile: Path) {
-        val target = "java/text/SimpleDateFormat"
-        val replacement = "xyz/nulldev/androidcompat/replace/java/text/SimpleDateFormat"
-        fun String?.replaceExact(): String? = if (this == target) replacement else this
-        fun String?.replaceInDesc(): String? = this?.replace(target, replacement)
+    private fun patchTranslatedJar(jarFile: Path) {
+        val targetSdf = "java/text/SimpleDateFormat"
+        val replacementSdf = "xyz/nulldev/androidcompat/replace/java/text/SimpleDateFormat"
+        fun String?.replaceExact(): String? = if (this == targetSdf) replacementSdf else this
+        fun String?.replaceInDesc(): String? = this?.replace(targetSdf, replacementSdf)
 
         FileSystems.newFileSystem(jarFile, null as ClassLoader?).use { fs ->
-            Files.walk(fs.getPath("/")).use { stream ->
+            val classPaths = Files.walk(fs.getPath("/")).use { stream ->
                 stream.asSequence()
                     .filter { !Files.isDirectory(it) && it.toString().endsWith(".class") }
-                    .forEach { classPath ->
-                        val bytes = Files.readAllBytes(classPath)
-                        if (bytes.size < 4) return@forEach
-                        val cr = ClassReader(bytes)
-                        val cw = ClassWriter(cr, 0)
-                        cr.accept(
-                            object : ClassVisitor(Opcodes.ASM9, cw) {
-                                override fun visit(
-                                    version: Int,
-                                    access: Int,
+                    .toList()
+            }
+
+            // Pass 1: find all internal class names instantiated via `NEW`.
+            val directlyInstantiated = HashSet<String>()
+            for (classPath in classPaths) {
+                val bytes = Files.readAllBytes(classPath)
+                if (bytes.size < 4) continue
+                ClassReader(bytes).accept(
+                    object : ClassVisitor(Opcodes.ASM9) {
+                        override fun visitMethod(
+                            access: Int,
+                            name: String?,
+                            descriptor: String?,
+                            signature: String?,
+                            exceptions: Array<out String>?,
+                        ): MethodVisitor {
+                            return object : MethodVisitor(Opcodes.ASM9) {
+                                override fun visitTypeInsn(opcode: Int, type: String?) {
+                                    if (opcode == Opcodes.NEW && type != null) {
+                                        directlyInstantiated += type
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
+                )
+            }
+
+            // Pass 2: rewrite classes cleanly.
+            for (classPath in classPaths) {
+                val bytes = Files.readAllBytes(classPath)
+                if (bytes.size < 4) continue
+                val cr = ClassReader(bytes)
+                val cw = ClassWriter(cr, 0)
+                var currentSuperName: String? = null
+                cr.accept(
+                    object : ClassVisitor(Opcodes.ASM9, cw) {
+                        override fun visit(
+                            version: Int,
+                            access: Int,
+                            name: String?,
+                            signature: String?,
+                            superName: String?,
+                            interfaces: Array<out String>?,
+                        ) {
+                            currentSuperName = superName
+                            val fixedAccess = if (
+                                name != null &&
+                                name in directlyInstantiated &&
+                                (access and Opcodes.ACC_INTERFACE) == 0 &&
+                                (access and Opcodes.ACC_ABSTRACT) != 0
+                            ) {
+                                access and Opcodes.ACC_ABSTRACT.inv()
+                            } else {
+                                access
+                            }
+                            super.visit(
+                                version,
+                                fixedAccess,
+                                name,
+                                signature.replaceInDesc(),
+                                superName.replaceExact(),
+                                interfaces?.map { it.replaceExact() ?: it }?.toTypedArray(),
+                            )
+                        }
+
+                        override fun visitField(
+                            access: Int,
+                            name: String?,
+                            descriptor: String?,
+                            signature: String?,
+                            value: Any?,
+                        ): FieldVisitor? {
+                            return super.visitField(
+                                access,
+                                name,
+                                descriptor.replaceInDesc(),
+                                signature.replaceInDesc(),
+                                value,
+                            )
+                        }
+
+                        override fun visitMethod(
+                            access: Int,
+                            name: String?,
+                            descriptor: String?,
+                            signature: String?,
+                            exceptions: Array<out String>?,
+                        ): MethodVisitor {
+                            val mv = super.visitMethod(
+                                access,
+                                name,
+                                descriptor.replaceInDesc(),
+                                signature.replaceInDesc(),
+                                exceptions,
+                            )
+                            val isConstructor = name == "<init>"
+                            val superAtVisit = currentSuperName
+                            val pendingFilterNews = HashMap<String, Int>()
+                            var superInitCompleted = !(isConstructor && superAtVisit in CONCRETE_FILTER_TARGETS)
+
+                            return object : MethodVisitor(Opcodes.ASM9, mv) {
+                                override fun visitTypeInsn(opcode: Int, type: String?) {
+                                    if (opcode == Opcodes.NEW && type != null && type in CONCRETE_FILTER_TARGETS) {
+                                        pendingFilterNews[type] = (pendingFilterNews[type] ?: 0) + 1
+                                        super.visitTypeInsn(opcode, concreteFilterInternalName(type))
+                                        return
+                                    }
+                                    super.visitTypeInsn(opcode, type.replaceExact())
+                                }
+
+                                override fun visitMethodInsn(
+                                    opcode: Int,
+                                    owner: String?,
                                     name: String?,
-                                    signature: String?,
-                                    superName: String?,
-                                    interfaces: Array<out String>?,
+                                    descriptor: String?,
+                                    isInterface: Boolean,
                                 ) {
-                                    super.visit(
-                                        version,
-                                        access,
-                                        name,
-                                        signature.replaceInDesc(),
-                                        superName.replaceExact(),
-                                        interfaces?.map { it.replaceExact() ?: it }?.toTypedArray(),
-                                    )
-                                }
-
-                                override fun visitField(
-                                    access: Int,
-                                    name: String?,
-                                    descriptor: String?,
-                                    signature: String?,
-                                    value: Any?,
-                                ): FieldVisitor? {
-                                    return super.visitField(
-                                        access,
-                                        name,
-                                        descriptor.replaceInDesc(),
-                                        signature.replaceInDesc(),
-                                        value,
-                                    )
-                                }
-
-                                override fun visitMethod(
-                                    access: Int,
-                                    name: String?,
-                                    descriptor: String?,
-                                    signature: String?,
-                                    exceptions: Array<out String>?,
-                                ): MethodVisitor {
-                                    val mv = super.visitMethod(
-                                        access,
-                                        name,
-                                        descriptor.replaceInDesc(),
-                                        signature.replaceInDesc(),
-                                        exceptions,
-                                    )
-                                    return object : MethodVisitor(Opcodes.ASM9, mv) {
-                                        override fun visitTypeInsn(opcode: Int, type: String?) {
-                                            super.visitTypeInsn(opcode, type.replaceExact())
-                                        }
-
-                                        override fun visitMethodInsn(
-                                            opcode: Int,
-                                            owner: String?,
-                                            name: String?,
-                                            descriptor: String?,
-                                            isInterface: Boolean,
-                                        ) {
+                                    if (opcode == Opcodes.INVOKESPECIAL &&
+                                        name == "<init>" &&
+                                        owner != null &&
+                                        owner in CONCRETE_FILTER_TARGETS
+                                    ) {
+                                        val pending = pendingFilterNews[owner] ?: 0
+                                        if (pending > 0) {
+                                            pendingFilterNews[owner] = pending - 1
                                             super.visitMethodInsn(
                                                 opcode,
-                                                owner.replaceExact(),
+                                                concreteFilterInternalName(owner),
                                                 name,
                                                 descriptor.replaceInDesc(),
                                                 isInterface,
                                             )
+                                            return
                                         }
-
-                                        override fun visitFieldInsn(
-                                            opcode: Int,
-                                            owner: String?,
-                                            name: String?,
-                                            descriptor: String?,
-                                        ) {
-                                            super.visitFieldInsn(opcode, owner.replaceExact(), name, descriptor.replaceInDesc())
+                                        if (!superInitCompleted && owner == superAtVisit) {
+                                            superInitCompleted = true
+                                            super.visitMethodInsn(
+                                                opcode,
+                                                owner,
+                                                name,
+                                                descriptor.replaceInDesc(),
+                                                isInterface,
+                                            )
+                                            return
                                         }
                                     }
+                                    super.visitMethodInsn(
+                                        opcode,
+                                        owner.replaceExact(),
+                                        name,
+                                        descriptor.replaceInDesc(),
+                                        isInterface,
+                                    )
                                 }
-                            },
-                            0,
-                        )
-                        Files.write(
-                            classPath,
-                            cw.toByteArray(),
-                            StandardOpenOption.CREATE,
-                            StandardOpenOption.TRUNCATE_EXISTING,
-                        )
-                    }
+
+                                override fun visitFieldInsn(
+                                    opcode: Int,
+                                    owner: String?,
+                                    name: String?,
+                                    descriptor: String?,
+                                ) {
+                                    super.visitFieldInsn(opcode, owner.replaceExact(), name, descriptor.replaceInDesc())
+                                }
+                            }
+                        }
+                    },
+                    0,
+                )
+                Files.write(
+                    classPath,
+                    cw.toByteArray(),
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                )
             }
         }
     }

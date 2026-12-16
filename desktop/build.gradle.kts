@@ -19,6 +19,12 @@ kotlin {
 
 application {
     mainClass.set("yokai.desktop.ExtensionTestMainKt")
+    applicationDefaultJvmArgs = listOf(
+        "--add-opens=java.desktop/sun.awt=ALL-UNNAMED",
+        "--add-opens=java.desktop/sun.awt.windows=ALL-UNNAMED",
+        "--add-opens=java.desktop/java.awt=ALL-UNNAMED",
+        "--add-opens=java.desktop/java.awt.peer=ALL-UNNAMED",
+    )
 }
 
 dependencies {
@@ -43,6 +49,8 @@ dependencies {
     implementation(libs.dex2jar.translator)
     implementation(libs.dex2jar.tools)
     implementation(libs.apk.parser)
+    implementation(libs.commons.compress)
+    implementation(libs.jcef)
     implementation(libs.kotlin.logging)
     implementation(libs.slf4j.simple)
 }
