@@ -22,6 +22,11 @@ dependencyResolutionManagement {
     repositories {
         mavenCentral()
         google()
+        maven("https://github.com/Suwayomi/Suwayomi-Server/raw/android-jar/") {
+            content {
+                includeModule("com.github.Suwayomi", "android-jar")
+            }
+        }
         maven("https://jitpack.io")
         maven("https://plugins.gradle.org/m2/")
         maven("https://s01.oss.sonatype.org/content/repositories/releases/")
@@ -31,10 +36,12 @@ dependencyResolutionManagement {
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 rootProject.name = "Yokai"
+include(":androidcompat")
 include(":app")
 include(":core:archive")
 include(":core:main")
 include(":data")
+include(":desktop")
 include(":domain")
 include(":i18n")
 include(":presentation:core")
