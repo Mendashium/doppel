@@ -30,6 +30,8 @@ dependencyResolutionManagement {
         maven("https://jitpack.io")
         maven("https://plugins.gradle.org/m2/")
         maven("https://s01.oss.sonatype.org/content/repositories/releases/")
+        maven("https://jogamp.org/deployment/maven")
+        maven("https://packages.jetbrains.team/maven/p/ij/intellij-dependencies")
     }
 }
 

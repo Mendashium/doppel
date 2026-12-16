@@ -7,4 +7,4 @@ This module adapts `AndroidCompat` from **Suwayomi-Server** (`https://github.com
 
 Modifications for `yokai-win`:
 - Replaced `typesafe-config` / `config4k` configuration with a lightweight `CompatConfig` object (`xyz.nulldev.androidcompat.config`).
-- Removed JCEF (`Kcef*` / `Cef*` / `org.chromium.*`) WebView implementation for Stage 1 extension-loading tests; removed unused Jackson `@JsonIgnore` annotations from `androidx.preference.*` stubs.
+- Restored JCEF WebView implementation (`Kcef*` / `Cef*` / `org.chromium.*` / `com.android.webview.*`, preserving BSD/Apache/MPL headers) for desktop WebView and Cloudflare handling; removed unused Jackson `@JsonIgnore` annotations from `androidx.preference.*` stubs.

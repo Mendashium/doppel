@@ -41,4 +41,6 @@ dependencies {
     implementation(libs.settings.serialization)
     implementation(libs.kotlin.logging)
     implementation(libs.slf4j.simple)
+    implementation(kotlin("reflect"))
+    api(libs.jcef)
 }
