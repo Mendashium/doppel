@@ -1,0 +1,30 @@
+CREATE TABLE chapter_position (
+    source_id INTEGER NOT NULL,
+    manga_url TEXT NOT NULL,
+    chapter_url TEXT NOT NULL,
+    page_number INTEGER NOT NULL,
+    offset_fraction REAL NOT NULL DEFAULT 0.0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source_id, manga_url, chapter_url)
+);
+
+selectPosition:
+SELECT *
+FROM chapter_position
+WHERE source_id = :source_id
+  AND manga_url = :manga_url
+  AND chapter_url = :chapter_url;
+
+upsertPosition:
+INSERT INTO chapter_position(source_id, manga_url, chapter_url, page_number, offset_fraction, updated_at)
+VALUES (:source_id, :manga_url, :chapter_url, :page_number, :offset_fraction, :updated_at)
+ON CONFLICT(source_id, manga_url, chapter_url) DO UPDATE SET
+    page_number = excluded.page_number,
+    offset_fraction = excluded.offset_fraction,
+    updated_at = excluded.updated_at;
+
+deletePosition:
+DELETE FROM chapter_position
+WHERE source_id = :source_id
+  AND manga_url = :manga_url
+  AND chapter_url = :chapter_url;
