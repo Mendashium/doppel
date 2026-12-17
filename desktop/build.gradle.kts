@@ -104,9 +104,15 @@ val jpackageDestDir = layout.buildDirectory.dir("jpackage")
 
 val prepareJpackageInput by tasks.registering(Sync::class) {
     dependsOn(tasks.jar)
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from(tasks.jar)
-    from(configurations.runtimeClasspath)
+    from(configurations.runtimeClasspath) {
+        eachFile {
+            // Rename dependency JARs with a path hash so distinct Maven groups with identical
+            // artifact-version filenames (e.g. org.jetbrains.compose vs androidx.compose) never collide.
+            val hash = Integer.toHexString(file.absolutePath.hashCode())
+            name = "$hash-$name"
+        }
+    }
     into(jpackageInputDir)
 }
 
