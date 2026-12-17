@@ -5,6 +5,7 @@
 package yokai.desktop
 
 import android.os.Bundle
+import com.android.apksig.ApkVerifier
 import com.googlecode.d2j.DexConstants
 import com.googlecode.d2j.DexLabel
 import com.googlecode.d2j.Method
@@ -40,7 +41,9 @@ import java.net.URLClassLoader
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.streams.asSequence
 import java.util.zip.ZipInputStream
@@ -67,6 +70,22 @@ data class LoadedExtension(
     val libVersion: Double,
     val sources: List<Source>,
     val jarFile: File,
+    val signatureFingerprint: String = "",
+    val classLoader: URLClassLoader? = null,
+) : AutoCloseable {
+    override fun close() {
+        runCatching { classLoader?.close() }
+    }
+}
+
+data class InspectedApk(
+    val pkgName: String,
+    val name: String,
+    val versionName: String,
+    val versionCode: Long,
+    val libVersion: Double,
+    val signatureFingerprint: String,
+    val apkFile: File,
 )
 
 class DesktopExtensionLoader(
@@ -114,21 +133,80 @@ class DesktopExtensionLoader(
         }
     }
 
+    suspend fun downloadApkToFile(apkUrl: String, destFile: File) {
+        destFile.parentFile?.mkdirs()
+        val tmpFile = File(destFile.parentFile, "${destFile.name}.download")
+        val response = network.client
+            .newCall(GET(apkUrl, cache = CacheControl.FORCE_NETWORK))
+            .awaitSuccess()
+        response.body.byteStream().use { input ->
+            tmpFile.outputStream().buffered().use { out ->
+                input.copyTo(out)
+            }
+        }
+        Files.move(tmpFile.toPath(), destFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    fun inspectApk(apkFile: File): InspectedApk {
+        val meta = ApkParsers.getMetaInfo(apkFile)
+        val pkgName = meta.packageName
+        val versionName = meta.versionName ?: error("Missing versionName in $pkgName")
+        val versionCode = meta.versionCode ?: 0L
+
+        val usesExtensionFeature = meta.usesFeatures.any { it.name == EXTENSION_FEATURE }
+        require(usesExtensionFeature) { "APK $pkgName does not declare feature $EXTENSION_FEATURE" }
+
+        val metaBundle = parseManifestMetaData(apkFile)
+        val extName = metaBundle.getString(METADATA_NAME) ?: meta.name.substringAfter("Tachiyomi: ")
+        val libVersion = metaBundle.getString(METADATA_EXTENSION_LIB)?.toDoubleOrNull()
+            ?: versionName.substringBeforeLast('.').toDoubleOrNull()
+            ?: error("Could not determine extension libVersion for $pkgName ($versionName)")
+
+        require(libVersion in LIB_VERSION_MIN..LIB_VERSION_MAX) {
+            "Extension $pkgName libVersion=$libVersion outside supported $LIB_VERSION_MIN..$LIB_VERSION_MAX"
+        }
+
+        val fingerprint = verifyAndGetSignatureFingerprint(apkFile)
+        return InspectedApk(
+            pkgName = pkgName,
+            name = extName,
+            versionName = versionName,
+            versionCode = versionCode,
+            libVersion = libVersion,
+            signatureFingerprint = fingerprint,
+            apkFile = apkFile,
+        )
+    }
+
+    fun verifyAndGetSignatureFingerprint(apkFile: File): String {
+        val verification = ApkVerifier.Builder(apkFile)
+            .setMinCheckedPlatformVersion(26)
+            .build()
+            .verify()
+        require(verification.isVerified) {
+            val errs = verification.errors.joinToString("; ") { it.toString() }
+            "APK signature verification failed for ${apkFile.name}: $errs"
+        }
+        val cert = verification.signerCertificates.firstOrNull()
+            ?: error("No signing certificate found in ${apkFile.name}")
+        val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun packageDir(pkgName: String): File = File(androidFiles.packagesDir, pkgName)
+
+    fun uninstallPackage(pkgName: String) {
+        packageDir(pkgName).deleteRecursively()
+    }
+
     suspend fun downloadAndLoad(pkgName: String, apkUrl: String, forceRedownload: Boolean = false): LoadedExtension {
-        val pkgDir = File(androidFiles.packagesDir, pkgName).apply { mkdirs() }
+        val pkgDir = packageDir(pkgName).apply { mkdirs() }
         val apkFile = File(pkgDir, "package.apk")
         val jarFile = File(pkgDir, "translated.jar")
 
         if (forceRedownload || !apkFile.exists() || apkFile.length() == 0L) {
             println("  Downloading APK from $apkUrl ...")
-            val response = network.client
-                .newCall(GET(apkUrl, cache = CacheControl.FORCE_NETWORK))
-                .awaitSuccess()
-            response.body.byteStream().use { input ->
-                apkFile.outputStream().buffered().use { out ->
-                    input.copyTo(out)
-                }
-            }
+            downloadApkToFile(apkUrl, apkFile)
             if (jarFile.exists()) jarFile.delete()
         } else {
             println("  Using cached APK: ${apkFile.absolutePath}")
@@ -159,6 +237,8 @@ class DesktopExtensionLoader(
         val rawSourceClasses = metaBundle.getString(METADATA_SOURCE_CLASS)
             ?: error("Missing $METADATA_SOURCE_CLASS metadata in $pkgName")
 
+        val fingerprint = runCatching { verifyAndGetSignatureFingerprint(apkFile) }.getOrDefault("")
+
         val jarVersionFile = File(apkFile.parentFile, "translated.version")
         val cacheValid = jarFile.exists() &&
             jarFile.length() > 0L &&
@@ -178,20 +258,25 @@ class DesktopExtensionLoader(
             this::class.java.classLoader,
         )
 
-        val sources = rawSourceClasses
-            .split(";")
-            .map { raw ->
-                val trimmed = raw.trim()
-                if (trimmed.startsWith(".")) "$pkgName$trimmed" else trimmed
-            }
-            .flatMap { className ->
-                val clazz = Class.forName(className, false, classLoader)
-                when (val instance = clazz.getDeclaredConstructor().newInstance()) {
-                    is Source -> listOf(instance)
-                    is SourceFactory -> instance.createSources()
-                    else -> error("Unknown source class type: ${instance.javaClass.name}")
+        val sources = try {
+            rawSourceClasses
+                .split(";")
+                .map { raw ->
+                    val trimmed = raw.trim()
+                    if (trimmed.startsWith(".")) "$pkgName$trimmed" else trimmed
                 }
-            }
+                .flatMap { className ->
+                    val clazz = Class.forName(className, false, classLoader)
+                    when (val instance = clazz.getDeclaredConstructor().newInstance()) {
+                        is Source -> listOf(instance)
+                        is SourceFactory -> instance.createSources()
+                        else -> error("Unknown source class type: ${instance.javaClass.name}")
+                    }
+                }
+        } catch (t: Throwable) {
+            runCatching { classLoader.close() }
+            throw t
+        }
 
         return LoadedExtension(
             pkgName = pkgName,
@@ -201,6 +286,8 @@ class DesktopExtensionLoader(
             libVersion = libVersion,
             sources = sources,
             jarFile = jarFile,
+            signatureFingerprint = fingerprint,
+            classLoader = classLoader,
         )
     }
 
