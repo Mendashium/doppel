@@ -31,6 +31,8 @@ import xyz.nulldev.androidcompat.androidCompatModule
 import xyz.nulldev.androidcompat.io.AndroidFiles
 import yokai.desktop.data.DesktopRepository
 import yokai.desktop.extensions.DesktopRepoManager
+import yokai.sync.ChapterPositionStore
+import yokai.sync.SyncDriverFactory
 
 class DesktopRuntimeApplication : Application()
 
@@ -53,8 +55,11 @@ class DesktopAppContainer : AutoCloseable {
 
     private val koinApp: KoinApplication
     val context: Context
+    val preferenceStore: PreferenceStore
+    val readerPreferences: DesktopReaderPreferences
     val network: NetworkHelper
     val repository: DesktopRepository
+    val positionStore: ChapterPositionStore
     val loader: DesktopExtensionLoader
     val repoManager: DesktopRepoManager
     val imageLoader: ImageLoader
@@ -92,12 +97,15 @@ class DesktopAppContainer : AutoCloseable {
 
         val koin = koinApp.koin
         context = koin.get()
+        preferenceStore = koin.get()
+        readerPreferences = DesktopReaderPreferences(preferenceStore)
         network = koin.get()
         val json: Json = koin.get()
         val protoBuf: ProtoBuf = koin.get()
         val androidFiles: AndroidFiles = koin.get()
 
         repository = DesktopRepository(paths.databaseFile)
+        positionStore = ChapterPositionStore(SyncDriverFactory(paths.syncDatabaseFile).createDriver())
         loader = DesktopExtensionLoader(androidFiles, network)
         repoManager = DesktopRepoManager(network, protoBuf, json, loader, repository)
 
@@ -132,6 +140,7 @@ class DesktopAppContainer : AutoCloseable {
             repoManager.loadedExtensions.value.values.forEach { it.close() }
         }
         runCatching { repository.close() }
+        runCatching { positionStore.close() }
         runCatching { cefManager.shutdown() }
         runCatching {
             network.client.dispatcher.executorService.shutdown()

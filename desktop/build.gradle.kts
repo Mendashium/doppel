@@ -24,6 +24,7 @@ dependencies {
     implementation(projects.core.main)
     implementation(projects.domain)
     implementation(projects.source.api)
+    implementation(projects.sync)
 
     implementation(libs.compose.desktop.win)
     implementation(libs.compose.desktop.material3)

@@ -16,6 +16,7 @@ data class DesktopPaths(
     val jcefCacheDir: Path,
     val imageCacheDir: Path,
     val databaseFile: Path,
+    val syncDatabaseFile: Path,
 ) {
     fun ensureCreated() {
         Files.createDirectories(rootDir)
@@ -53,6 +54,7 @@ data class DesktopPaths(
                 jcefCacheDir = root / "jcef-cache",
                 imageCacheDir = root / "image-cache",
                 databaseFile = root / "yokai-desktop.db",
+                syncDatabaseFile = root / "yokai-sync.db",
             )
         }
     }
