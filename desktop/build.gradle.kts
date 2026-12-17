@@ -116,6 +116,22 @@ val prepareJpackageInput by tasks.registering(Sync::class) {
     into(jpackageInputDir)
 }
 
+val jpackageModules = listOf(
+    "java.base",
+    "java.desktop",
+    "java.sql",
+    "java.naming",
+    "java.logging",
+    "java.management",
+    "java.scripting",
+    "java.xml",
+    "java.net.http",
+    "jdk.crypto.ec",
+    "jdk.unsupported",
+    "jdk.zipfs",
+    "jdk.charsets",
+).joinToString(",")
+
 val packageAppImage by tasks.registering(Exec::class) {
     group = "distribution"
     description = "Packages YokaiWin as a standalone Windows .exe app-image with bundled JDK 21 runtime"
@@ -143,7 +159,7 @@ val packageAppImage by tasks.registering(Exec::class) {
         "--main-jar", mainJarName,
         "--main-class", "yokai.desktop.YokaiDesktopAppKt",
         "--add-modules",
-        "java.base,java.desktop,java.sql,java.naming,java.logging,java.management,java.xml,java.net.http,jdk.crypto.ec,jdk.unsupported",
+        jpackageModules,
     )
     desktopJvmArgs.forEach { flag ->
         args("--java-options", flag)
@@ -178,7 +194,7 @@ val packageExe by tasks.registering(Exec::class) {
         "--main-jar", mainJarName,
         "--main-class", "yokai.desktop.YokaiDesktopAppKt",
         "--add-modules",
-        "java.base,java.desktop,java.sql,java.naming,java.logging,java.management,java.xml,java.net.http,jdk.crypto.ec,jdk.unsupported",
+        jpackageModules,
     )
     desktopJvmArgs.forEach { flag ->
         args("--java-options", flag)
