@@ -59,6 +59,10 @@ dependencies {
     implementation(libs.jcef)
     implementation(libs.kotlin.logging)
     implementation(libs.slf4j.simple)
+
+    testImplementation(libs.junit.api)
+    testRuntimeOnly(libs.junit.engine)
+    testImplementation(kotlinx.coroutines.test)
 }
 
 sqldelight {
@@ -82,10 +86,96 @@ application {
     applicationDefaultJvmArgs = desktopJvmArgs
 }
 
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    jvmArgs(desktopJvmArgs)
+}
+
 tasks.register<JavaExec>("runCliTest") {
     group = "verification"
     description = "Runs the headless extension verification runner"
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("yokai.desktop.ExtensionTestMainKt")
     jvmArgs(desktopJvmArgs)
+}
+
+val jpackageInputDir = layout.buildDirectory.dir("jpackage-input")
+val jpackageDestDir = layout.buildDirectory.dir("jpackage")
+
+val prepareJpackageInput by tasks.registering(Sync::class) {
+    dependsOn(tasks.jar)
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(tasks.jar)
+    from(configurations.runtimeClasspath)
+    into(jpackageInputDir)
+}
+
+val packageAppImage by tasks.registering(Exec::class) {
+    group = "distribution"
+    description = "Packages YokaiWin as a standalone Windows .exe app-image with bundled JDK 21 runtime"
+    dependsOn(prepareJpackageInput)
+
+    val jpackageExe = file("${System.getProperty("java.home")}/bin/jpackage.exe")
+    val appImageOut = jpackageDestDir.get().dir("YokaiWin").asFile
+    val mainJarName = tasks.jar.get().archiveFileName.get()
+
+    doFirst {
+        if (appImageOut.exists()) {
+            appImageOut.deleteRecursively()
+        }
+        jpackageDestDir.get().asFile.mkdirs()
+    }
+
+    executable = jpackageExe.absolutePath
+    args(
+        "--type", "app-image",
+        "--name", "YokaiWin",
+        "--app-version", "0.2.0",
+        "--vendor", "Mendashium",
+        "--input", jpackageInputDir.get().asFile.absolutePath,
+        "--dest", jpackageDestDir.get().asFile.absolutePath,
+        "--main-jar", mainJarName,
+        "--main-class", "yokai.desktop.YokaiDesktopAppKt",
+        "--add-modules",
+        "java.base,java.desktop,java.sql,java.naming,java.logging,java.management,java.xml,java.net.http,jdk.crypto.ec,jdk.unsupported",
+    )
+    desktopJvmArgs.forEach { flag ->
+        args("--java-options", flag)
+    }
+    args("--java-options", "-Dfile.encoding=UTF-8")
+}
+
+val packageExe by tasks.registering(Exec::class) {
+    group = "distribution"
+    description = "Packages a single-file Windows .exe installer via jpackage (requires WiX Toolset installed)"
+    dependsOn(prepareJpackageInput)
+
+    val jpackageExe = file("${System.getProperty("java.home")}/bin/jpackage.exe")
+    val mainJarName = tasks.jar.get().archiveFileName.get()
+
+    doFirst {
+        jpackageDestDir.get().asFile.mkdirs()
+    }
+
+    executable = jpackageExe.absolutePath
+    args(
+        "--type", "exe",
+        "--name", "YokaiWin",
+        "--app-version", "0.2.0",
+        "--vendor", "Mendashium",
+        "--win-per-user-install",
+        "--win-dir-chooser",
+        "--win-menu",
+        "--win-shortcut",
+        "--input", jpackageInputDir.get().asFile.absolutePath,
+        "--dest", jpackageDestDir.get().asFile.absolutePath,
+        "--main-jar", mainJarName,
+        "--main-class", "yokai.desktop.YokaiDesktopAppKt",
+        "--add-modules",
+        "java.base,java.desktop,java.sql,java.naming,java.logging,java.management,java.xml,java.net.http,jdk.crypto.ec,jdk.unsupported",
+    )
+    desktopJvmArgs.forEach { flag ->
+        args("--java-options", flag)
+    }
+    args("--java-options", "-Dfile.encoding=UTF-8")
 }
