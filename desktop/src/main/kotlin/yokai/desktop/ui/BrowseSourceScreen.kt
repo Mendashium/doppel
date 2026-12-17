@@ -231,6 +231,7 @@ fun BrowseSourceScreen(
     var errorMessage by remember(sourceId) { mutableStateOf<String?>(null) }
     var showFilters by remember(sourceId) { mutableStateOf(false) }
     var showSettings by remember(sourceId) { mutableStateOf(false) }
+    var isOpeningWebView by remember(sourceId) { mutableStateOf(false) }
     var filterRevision by remember(sourceId) { mutableIntStateOf(0) }
 
     val filterList = remember(sourceId) {
@@ -283,16 +284,40 @@ fun BrowseSourceScreen(
                     )
                 }
                 if (source is HttpSource) {
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                container.cfSolver.solve(source.baseUrl, container.network.defaultUserAgent, 120_000L)
+                    OutlinedButton(
+                        enabled = !isOpeningWebView,
+                        onClick = {
+                            scope.launch {
+                                isOpeningWebView = true
+                                errorMessage = null
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        val ua = container.cfSolver.openInteractive(
+                                            url = source.baseUrl,
+                                            userAgent = container.network.defaultUserAgent,
+                                        )
+                                        if (!ua.isNullOrBlank()) {
+                                            val host = java.net.URI.create(source.baseUrl).host
+                                            if (!host.isNullOrBlank()) {
+                                                eu.kanade.tachiyomi.network.interceptor.DesktopCloudflareSolverRegistry
+                                                    .recordHostUserAgent(host, ua)
+                                            }
+                                        }
+                                    }
+                                }.onFailure { err ->
+                                    errorMessage = "WebView failed: ${err.message ?: err::class.java.simpleName}"
+                                }
+                                isOpeningWebView = false
                             }
+                        },
+                    ) {
+                        if (isOpeningWebView) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
-                    }) {
-                        Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Open WebView")
+                        Text(if (isOpeningWebView) "Opening WebView..." else "Open WebView")
                     }
                 }
                 if (source is ConfigurableSource) {

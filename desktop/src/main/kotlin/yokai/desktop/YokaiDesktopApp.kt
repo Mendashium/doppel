@@ -1,10 +1,15 @@
 package yokai.desktop
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.DarkMode
@@ -22,6 +27,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -135,7 +141,21 @@ private fun YokaiDesktopRoot(container: DesktopAppContainer) {
                         }
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        val cefStatus by container.cefManager.statusMessage.collectAsState()
+                        if (cefStatus != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Text(cefStatus!!, style = MaterialTheme.typography.bodySmall)
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                                }
+                            }
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                         when (currentRoute) {
                             DesktopRoute.Library -> LibraryScreen(
                                 container = container,
@@ -168,6 +188,7 @@ private fun YokaiDesktopRoot(container: DesktopAppContainer) {
                                 },
                             )
                             is DesktopRoute.Reader -> Unit
+                        }
                         }
                     }
                 }

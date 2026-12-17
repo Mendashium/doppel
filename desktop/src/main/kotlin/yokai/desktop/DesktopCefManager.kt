@@ -27,6 +27,9 @@ import kotlin.io.path.readLines
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.streams.asSequence
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerialName
@@ -57,6 +60,9 @@ class DesktopCefManager(
 
     private val lock = Any()
     private val json = Json { ignoreUnknownKeys = true }
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     @Volatile
     private var started = false
@@ -91,52 +97,57 @@ class DesktopCefManager(
         synchronized(lock) {
             if (started && CefHelper.cefApp.value.getOrNull() != null) return
 
-            val releaseFile = cefDir / "release"
-            if (!isInstallationValid(releaseFile)) {
-                downloadAndExtract(cefDir)
-                check(isInstallationValid(releaseFile)) {
-                    "Downloaded JCEF installation in $cefDir did not pass validation"
-                }
-            }
-
-            runCatching { System.loadLibrary("jawt") }
-
-            CefHelper.doCreateApp(
-                cefDir = cefDir,
-                cachePath = cacheDir,
-                logSeverity = LogSeverity.LOGSEVERITY_ERROR,
-            ) { config: JCefAppConfig ->
-                config.appArgsAsList.remove("--off-screen-rendering-enabled")
-                config.appArgsAsList.remove("--disable-gpu")
-                config.appArgsAsList.remove("--change-stack-guard-on-fork=disable")
-                config.appArgsAsList.remove("--enable-widevine-cdm")
-                config.appArgsAsList.add("--disable-blink-features=AutomationControlled")
-                config.cefSettings.windowless_rendering_enabled = true
-
-                val osName = System.getProperty("os.name").lowercase()
-                if (osName.contains("win")) {
-                    config.getLoader().loadLibrary("chrome_elf")
-                    config.getLoader().loadLibrary("libcef")
-                } else if (osName.contains("linux")) {
-                    config.getLoader().loadLibrary("cef")
-                }
-                config.getLoader().loadLibrary("jcef")
-            }
-
-            val app = CefHelper.cefApp.value.getOrThrow()!!
-            started = true
-
-            val initFuture = CompletableFuture<CefApp>()
-            app.onInitialization { state ->
-                when (state) {
-                    CefApp.CefAppState.INITIALIZED -> initFuture.complete(app)
-                    CefApp.CefAppState.SHUTTING_DOWN, CefApp.CefAppState.TERMINATED -> {
-                        initFuture.completeExceptionally(CefHelper.CefException("CEF terminated during init: $state"))
+            try {
+                val releaseFile = cefDir / "release"
+                if (!isInstallationValid(releaseFile)) {
+                    downloadAndExtract(cefDir)
+                    check(isInstallationValid(releaseFile)) {
+                        "Downloaded JCEF installation in $cefDir did not pass validation"
                     }
-                    else -> Unit
                 }
+
+                _statusMessage.value = "Starting Chromium WebView..."
+                runCatching { System.loadLibrary("jawt") }
+
+                CefHelper.doCreateApp(
+                    cefDir = cefDir,
+                    cachePath = cacheDir,
+                    logSeverity = LogSeverity.LOGSEVERITY_ERROR,
+                ) { config: JCefAppConfig ->
+                    config.appArgsAsList.remove("--off-screen-rendering-enabled")
+                    config.appArgsAsList.remove("--disable-gpu")
+                    config.appArgsAsList.remove("--change-stack-guard-on-fork=disable")
+                    config.appArgsAsList.remove("--enable-widevine-cdm")
+                    config.appArgsAsList.add("--disable-blink-features=AutomationControlled")
+                    config.cefSettings.windowless_rendering_enabled = true
+
+                    val osName = System.getProperty("os.name").lowercase()
+                    if (osName.contains("win")) {
+                        config.getLoader().loadLibrary("chrome_elf")
+                        config.getLoader().loadLibrary("libcef")
+                    } else if (osName.contains("linux")) {
+                        config.getLoader().loadLibrary("cef")
+                    }
+                    config.getLoader().loadLibrary("jcef")
+                }
+
+                val app = CefHelper.cefApp.value.getOrThrow()!!
+                started = true
+
+                val initFuture = CompletableFuture<CefApp>()
+                app.onInitialization { state ->
+                    when (state) {
+                        CefApp.CefAppState.INITIALIZED -> initFuture.complete(app)
+                        CefApp.CefAppState.SHUTTING_DOWN, CefApp.CefAppState.TERMINATED -> {
+                            initFuture.completeExceptionally(CefHelper.CefException("CEF terminated during init: $state"))
+                        }
+                        else -> Unit
+                    }
+                }
+                initFuture.get(30, TimeUnit.SECONDS)
+            } finally {
+                _statusMessage.value = null
             }
-            initFuture.get(30, TimeUnit.SECONDS)
         }
     }
 
@@ -155,6 +166,7 @@ class DesktopCefManager(
 
     private fun downloadAndExtract(installDir: Path) {
         println("  [JCEF] Downloading Chromium runtime ($JCEF_JBR_RELEASE) to ${installDir.absolutePathString()} ...")
+        _statusMessage.value = "Preparing Chromium WebView runtime..."
         if (installDir.exists()) installDir.deleteRecursively()
         installDir.createDirectories()
 
@@ -186,7 +198,7 @@ class DesktopCefManager(
                 val total = resp.body.contentLength()
                 var downloaded = 0L
                 var lastPct = -1L
-                val buf = ByteArray(64 * 1024)
+                val buf = ByteArray(128 * 1024)
                 resp.body.byteStream().use { input ->
                     archive.outputStream().buffered().use { output ->
                         while (true) {
@@ -196,8 +208,11 @@ class DesktopCefManager(
                             downloaded += read
                             if (total > 0) {
                                 val pct = downloaded * 100 / total
-                                if (pct != lastPct && pct % 10 == 0L) {
-                                    println("  [JCEF] Download progress: $pct% (${downloaded / (1024 * 1024)} MB)")
+                                if (pct != lastPct) {
+                                    _statusMessage.value = "Downloading Chromium WebView runtime: $pct% (${downloaded / (1024 * 1024)}/${total / (1024 * 1024)} MB)"
+                                    if (pct % 10 == 0L) {
+                                        println("  [JCEF] Download progress: $pct% (${downloaded / (1024 * 1024)} MB)")
+                                    }
                                     lastPct = pct
                                 }
                             }
@@ -207,6 +222,7 @@ class DesktopCefManager(
             }
 
             println("  [JCEF] Extracting archive ...")
+            _statusMessage.value = "Extracting Chromium WebView runtime..."
             extractTarGz(installDir, archive)
             normalizeWindowsLayout(installDir)
             println("  [JCEF] Ready in ${installDir.absolutePathString()}")
@@ -285,26 +301,37 @@ class DesktopCefManager(
 
         val foundDir = installDir.listDirectoryEntries().firstOrNull { (it / "lib").exists() }
         if (foundDir != null) {
-            val target = (foundDir / "lib").moveTo(installDir / "lib")
+            val target = installDir / "stage-flat"
+            target.createDirectories()
+            mergeDirectory(foundDir / "lib", target)
             val binDir = foundDir / "bin"
             if (binDir.exists()) {
-                binDir.listDirectoryEntries().forEach { candidate ->
-                    candidate.moveTo(target / candidate.fileName, overwrite = true)
-                }
+                mergeDirectory(binDir, target)
             }
             installDir.listDirectoryEntries().forEach { item ->
                 if (item != target) {
                     item.deleteRecursively()
                 }
             }
-            target.listDirectoryEntries().forEach { item ->
-                item.moveTo(installDir / item.fileName, overwrite = true)
-            }
+            mergeDirectory(target, installDir)
             target.deleteRecursively()
         }
 
         if (releaseContent.isNotEmpty()) {
             (installDir / "release").writeText(releaseContent)
+        }
+    }
+
+    private fun mergeDirectory(src: Path, dst: Path) {
+        if (!src.exists()) return
+        dst.createDirectories()
+        src.listDirectoryEntries().forEach { entry ->
+            val destEntry = dst / entry.fileName
+            if (Files.isDirectory(entry)) {
+                mergeDirectory(entry, destEntry)
+            } else {
+                entry.moveTo(destEntry, overwrite = true)
+            }
         }
     }
 

@@ -45,7 +45,18 @@ class DesktopCloudflareSolverImpl(
     private val cefManager: DesktopCefManager,
 ) : DesktopCloudflareSolver {
 
-    override fun solve(url: String, userAgent: String, timeoutMs: Long): String? {
+    override fun solve(url: String, userAgent: String, timeoutMs: Long): String? =
+        openBrowser(url = url, userAgent = userAgent, timeoutMs = timeoutMs, autoCloseOnSuccess = true)
+
+    fun openInteractive(url: String, userAgent: String, timeoutMs: Long = 300_000L): String? =
+        openBrowser(url = url, userAgent = userAgent, timeoutMs = timeoutMs, autoCloseOnSuccess = false)
+
+    private fun openBrowser(
+        url: String,
+        userAgent: String,
+        timeoutMs: Long,
+        autoCloseOnSuccess: Boolean,
+    ): String? {
         val targetUri = URI.create(url)
         val host = targetUri.host ?: return null
         val client = cefManager.createClient()
@@ -139,8 +150,10 @@ class DesktopCloudflareSolverImpl(
             }
 
             val readyToReturn = manualConfirm ||
-                (hasClearance && loaded && !isStillChallenge) ||
-                (!isStillChallenge && loaded && status in 200..399 && cefCookies.isNotEmpty())
+                (autoCloseOnSuccess && (
+                    (hasClearance && loaded && !isStillChallenge) ||
+                        (!isStillChallenge && loaded && status in 200..399 && cefCookies.isNotEmpty())
+                    ))
 
             if (readyToReturn && completed.compareAndSet(false, true)) {
                 // Only touch DevTools after verification is complete (fallback UA probe if needed).
