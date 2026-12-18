@@ -12,6 +12,7 @@ import yokai.data.DatabaseHandler
 import yokai.data.updateStrategyAdapter
 import yokai.domain.manga.MangaRepository
 import yokai.domain.manga.models.MangaUpdate
+import yokai.sync.android.AndroidSyncManager
 
 class MangaRepositoryImpl(private val handler: DatabaseHandler) : MangaRepository {
     override suspend fun getMangaList(): List<Manga> =
@@ -47,6 +48,9 @@ class MangaRepositoryImpl(private val handler: DatabaseHandler) : MangaRepositor
     override suspend fun update(update: MangaUpdate): Boolean {
         return try {
             partialUpdate(update)
+            if (update.favorite != null) {
+                AndroidSyncManager.notifyMangaLibraryMutated(listOf(update.id))
+            }
             true
         } catch (e: Exception) {
             Logger.e { "Failed to update manga with id '${update.id}'" }
@@ -57,6 +61,10 @@ class MangaRepositoryImpl(private val handler: DatabaseHandler) : MangaRepositor
     override suspend fun updateAll(updates: List<MangaUpdate>): Boolean {
         return try {
             partialUpdate(*updates.toTypedArray())
+            val favChangedIds = updates.filter { it.favorite != null }.map { it.id }
+            if (favChangedIds.isNotEmpty()) {
+                AndroidSyncManager.notifyMangaLibraryMutated(favChangedIds)
+            }
             true
         } catch (e: Exception) {
             Logger.e(e) { "Failed to bulk update manga" }
@@ -117,6 +125,10 @@ class MangaRepositoryImpl(private val handler: DatabaseHandler) : MangaRepositor
                 memo = manga.safeMemo().encodeMemo(),
             )
             mangasQueries.selectLastInsertedRowId()
+        }.also { insertedId ->
+            if (insertedId != null && manga.favorite) {
+                AndroidSyncManager.notifyMangaLibraryMutated(listOf(insertedId))
+            }
         }
 
     override suspend fun setCategories(mangaId: Long, categoryIds: List<Long>) =
@@ -125,6 +137,8 @@ class MangaRepositoryImpl(private val handler: DatabaseHandler) : MangaRepositor
             categoryIds.forEach { id ->
                 mangas_categoriesQueries.insert(mangaId, id)
             }
+        }.also {
+            AndroidSyncManager.notifyMangaLibraryMutated(listOf(mangaId))
         }
 
     override suspend fun setMultipleMangaCategories(mangaIds: List<Long>, mangaCategories: List<MangaCategory>) =
@@ -133,5 +147,7 @@ class MangaRepositoryImpl(private val handler: DatabaseHandler) : MangaRepositor
             mangaCategories.forEach {
                 mangas_categoriesQueries.insert(it.manga_id, it.category_id.toLong())
             }
+        }.also {
+            AndroidSyncManager.notifyMangaLibraryMutated(mangaIds)
         }
 }

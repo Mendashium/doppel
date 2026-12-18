@@ -4,35 +4,58 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import co.touchlab.kermit.Logger
+import eu.kanade.tachiyomi.data.database.models.Category
 import eu.kanade.tachiyomi.data.database.models.Chapter
+import eu.kanade.tachiyomi.data.database.models.MangaImpl
 import eu.kanade.tachiyomi.data.preference.PreferencesHelper
 import eu.kanade.tachiyomi.domain.manga.models.Manga
 import eu.kanade.tachiyomi.network.NetworkHelper
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import yokai.domain.category.CategoryRepository
+import yokai.domain.category.interactor.GetCategories
+import yokai.domain.category.models.CategoryUpdate
 import yokai.domain.chapter.interactor.GetChapter
 import yokai.domain.chapter.interactor.UpdateChapter
 import yokai.domain.chapter.models.ChapterUpdate
+import yokai.domain.manga.MangaRepository
 import yokai.domain.manga.interactor.GetManga
+import yokai.domain.manga.models.MangaUpdate
+import yokai.sync.CategoryIdGenerator
 import yokai.sync.ChapterPositionStore
 import yokai.sync.ChapterProgressSnapshot
+import yokai.sync.LocalCategorySnapshot
+import yokai.sync.LocalLibrarySnapshot
 import yokai.sync.OkHttpSyncTransport
+import yokai.sync.RemoteCategoryRecord
 import yokai.sync.RemoteChapterProgress
+import yokai.sync.RemoteLibraryEntry
 import yokai.sync.SavedChapterPosition
 import yokai.sync.SyncConfig
 import yokai.sync.SyncConfigStore
 import yokai.sync.SyncDriverFactory
 import yokai.sync.SyncEngine
 import yokai.sync.SyncLocalChapterBridge
+import yokai.sync.SyncLocalLibraryBridge
 import yokai.sync.SyncStatusSnapshot
 
+private object RemoteSyncApplyContext :
+    AbstractCoroutineContextElement(Key),
+    CoroutineContext.Element {
+    object Key : CoroutineContext.Key<RemoteSyncApplyContext>
+}
+
 /**
- * Coordinates progress, read state, bookmarks, and long-strip in-page position sync
- * on Android while keeping upstream files minimal.
+ * Coordinates progress, read state, bookmarks, long-strip in-page position,
+ * and library/category sync on Android while keeping upstream files minimal.
  */
 object AndroidSyncManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -53,6 +76,9 @@ object AndroidSyncManager {
     private lateinit var getManga: GetManga
     private lateinit var getChapter: GetChapter
     private lateinit var updateChapter: UpdateChapter
+    private lateinit var mangaRepository: MangaRepository
+    private lateinit var categoryRepository: CategoryRepository
+    private lateinit var getCategories: GetCategories
 
     fun init(context: Context) {
         if (initialized) return
@@ -64,6 +90,9 @@ object AndroidSyncManager {
             getManga = Injekt.get()
             getChapter = Injekt.get()
             updateChapter = Injekt.get()
+            mangaRepository = Injekt.get()
+            categoryRepository = Injekt.get()
+            getCategories = Injekt.get()
 
             positionStore = ChapterPositionStore(SyncDriverFactory(appCtx).createDriver())
             configStore = SyncConfigStore(appCtx)
@@ -72,6 +101,7 @@ object AndroidSyncManager {
                 configStore = configStore,
                 transport = OkHttpSyncTransport(networkHelper.client),
                 localBridge = AndroidLocalSyncBridge(),
+                localLibraryBridge = AndroidLocalLibraryBridge(),
             )
             initialized = true
 
@@ -96,6 +126,9 @@ object AndroidSyncManager {
             Logger.w(err) { "Unable to register sync connectivity callback" }
         }
     }
+
+    suspend fun isApplyingRemoteSync(): Boolean =
+        coroutineContext[RemoteSyncApplyContext.Key] != null
 
     fun statusSnapshot(): SyncStatusSnapshot {
         if (!initialized) return SyncStatusSnapshot()
@@ -149,11 +182,6 @@ object AndroidSyncManager {
         return ChapterPositionStore.resolveRestorePosition(clamped, pos)
     }
 
-    /**
-     * Records page-level progress from Android Paged/Webtoon viewers.
-     * Passing explicit [offsetFraction] >= 0f updates `chapter_position` directly;
-     * passing `null` preserves existing fraction only if the page number still matches.
-     */
     fun recordChapterProgress(
         manga: Manga?,
         chapter: Chapter?,
@@ -204,10 +232,6 @@ object AndroidSyncManager {
         }
     }
 
-    /**
-     * Persists a Webtoon scroll position change (top visible item + fraction) to local chapter DB,
-     * `:sync`'s `chapter_position`, and `sync_outbox`.
-     */
     fun recordWebtoonScrollPosition(
         manga: Manga?,
         chapter: Chapter?,
@@ -303,6 +327,108 @@ object AndroidSyncManager {
         }
     }
 
+    suspend fun notifyMangaLibraryMutated(mangaIds: List<Long>) {
+        if (!initialized || mangaIds.isEmpty() || isApplyingRemoteSync()) return
+        val now = System.currentTimeMillis()
+        scope.launch {
+            runCatching {
+                for (id in mangaIds.distinct()) {
+                    val manga = mangaRepository.getMangaById(id) ?: continue
+                    val categoryIds = if (manga.favorite) {
+                        categoryRepository.getAllByMangaId(id).mapNotNull { it.id?.toLong() }
+                    } else {
+                        emptyList()
+                    }
+                    syncEngine.enqueueLocalLibraryChange(
+                        sourceId = manga.source,
+                        mangaUrl = manga.url,
+                        inLibrary = manga.favorite,
+                        dateAdded = manga.date_added,
+                        title = manga.ogTitle.ifBlank { manga.title },
+                        author = manga.ogAuthor ?: manga.author,
+                        artist = manga.ogArtist ?: manga.artist,
+                        description = manga.ogDesc ?: manga.description,
+                        genres = manga.ogGenre ?: manga.genre,
+                        status = manga.ogStatus,
+                        thumbnailUrl = manga.thumbnail_url,
+                        localCategoryIds = categoryIds,
+                        editedAt = now,
+                    )
+                }
+                syncEngine.syncNow()
+            }.onFailure { err ->
+                Logger.w(err) { "Failed recording library mutation for sync" }
+            }
+        }
+    }
+
+    suspend fun notifyCategoryCreatedOrUpdated(categoryId: Long) {
+        if (!initialized || isApplyingRemoteSync()) return
+        val now = System.currentTimeMillis()
+        scope.launch {
+            runCatching {
+                val category = categoryRepository.getAll().firstOrNull { it.id?.toLong() == categoryId }
+                    ?: return@runCatching
+                syncEngine.enqueueLocalCategoryChange(
+                    localId = categoryId,
+                    name = category.name,
+                    sortOrder = category.order,
+                    flags = category.flags,
+                    deleted = false,
+                    editedAt = now,
+                )
+                syncEngine.syncNow()
+            }.onFailure { err ->
+                Logger.w(err) { "Failed recording category mutation for sync" }
+            }
+        }
+    }
+
+    suspend fun notifyCategoriesBulkMutated(categoryIds: List<Long>) {
+        if (!initialized || categoryIds.isEmpty() || isApplyingRemoteSync()) return
+        val now = System.currentTimeMillis()
+        scope.launch {
+            runCatching {
+                val all = categoryRepository.getAll().associateBy { it.id?.toLong() }
+                for (id in categoryIds.distinct()) {
+                    val cat = all[id] ?: continue
+                    syncEngine.enqueueLocalCategoryChange(
+                        localId = id,
+                        name = cat.name,
+                        sortOrder = cat.order,
+                        flags = cat.flags,
+                        deleted = false,
+                        editedAt = now,
+                    )
+                }
+                syncEngine.syncNow()
+            }.onFailure { err ->
+                Logger.w(err) { "Failed recording bulk category updates for sync" }
+            }
+        }
+    }
+
+    suspend fun notifyCategoryDeleted(deletedCategory: Category) {
+        if (!initialized || isApplyingRemoteSync()) return
+        val id = deletedCategory.id?.toLong() ?: return
+        val now = System.currentTimeMillis()
+        scope.launch {
+            runCatching {
+                syncEngine.enqueueLocalCategoryChange(
+                    localId = id,
+                    name = deletedCategory.name,
+                    sortOrder = deletedCategory.order,
+                    flags = deletedCategory.flags,
+                    deleted = true,
+                    editedAt = now,
+                )
+                syncEngine.syncNow()
+            }.onFailure { err ->
+                Logger.w(err) { "Failed recording category deletion for sync" }
+            }
+        }
+    }
+
     private class AndroidLocalSyncBridge : SyncLocalChapterBridge {
         override suspend fun snapshotExistingProgress(): List<ChapterProgressSnapshot> {
             val allManga = getManga.awaitAll()
@@ -342,16 +468,148 @@ object AndroidSyncManager {
             ) ?: return false
             val chapterId = chapter.id ?: return false
 
-            updateChapter.await(
-                ChapterUpdate(
-                    id = chapterId,
-                    read = progress.read,
-                    bookmark = progress.bookmark,
-                    lastPageRead = progress.pageNumber.toLong().coerceAtLeast(0L),
-                    pagesLeft = if (progress.read) 0L else chapter.pages_left.toLong(),
-                ),
-            )
+            withContext(RemoteSyncApplyContext) {
+                updateChapter.await(
+                    ChapterUpdate(
+                        id = chapterId,
+                        read = progress.read,
+                        bookmark = progress.bookmark,
+                        lastPageRead = progress.pageNumber.toLong().coerceAtLeast(0L),
+                        pagesLeft = if (progress.read) 0L else chapter.pages_left.toLong(),
+                    ),
+                )
+            }
             return true
+        }
+    }
+
+    private class AndroidLocalLibraryBridge : SyncLocalLibraryBridge {
+        override suspend fun snapshotExistingCategories(): List<LocalCategorySnapshot> {
+            return getCategories.await().mapNotNull { cat ->
+                val id = cat.id?.toLong() ?: return@mapNotNull null
+                LocalCategorySnapshot(
+                    localId = id,
+                    name = cat.name,
+                    sortOrder = cat.order,
+                    flags = cat.flags,
+                )
+            }
+        }
+
+        override suspend fun snapshotExistingLibraryEntries(): List<LocalLibrarySnapshot> {
+            return mangaRepository.getFavorites().mapNotNull { manga ->
+                val mangaId = manga.id ?: return@mapNotNull null
+                val catIds = categoryRepository.getAllByMangaId(mangaId).mapNotNull { it.id?.toLong() }
+                LocalLibrarySnapshot(
+                    sourceId = manga.source,
+                    mangaUrl = manga.url,
+                    inLibrary = true,
+                    dateAdded = manga.date_added,
+                    title = manga.ogTitle.ifBlank { manga.title },
+                    author = manga.ogAuthor ?: manga.author,
+                    artist = manga.ogArtist ?: manga.artist,
+                    description = manga.ogDesc ?: manga.description,
+                    genres = manga.ogGenre ?: manga.genre,
+                    status = manga.ogStatus,
+                    thumbnailUrl = manga.thumbnail_url,
+                    localCategoryIds = catIds,
+                )
+            }
+        }
+
+        override suspend fun applyRemoteCategory(
+            category: RemoteCategoryRecord,
+            existingLocalId: Long?,
+        ): Long? = withContext(RemoteSyncApplyContext) {
+            val allCats = categoryRepository.getAll()
+            if (category.deleted) {
+                if (existingLocalId != null && allCats.any { it.id?.toLong() == existingLocalId }) {
+                    categoryRepository.delete(existingLocalId)
+                }
+                return@withContext null
+            }
+
+            if (existingLocalId != null && allCats.any { it.id?.toLong() == existingLocalId }) {
+                categoryRepository.update(
+                    CategoryUpdate(
+                        id = existingLocalId,
+                        name = category.name,
+                        order = category.sortOrder.toLong(),
+                        flags = category.flags.toLong(),
+                    ),
+                )
+                return@withContext existingLocalId
+            }
+
+            val legacyMatch = allCats.firstOrNull {
+                CategoryIdGenerator.deriveLegacySyncId(it.name) == category.syncId
+            }
+            if (legacyMatch?.id != null) {
+                val id = legacyMatch.id!!.toLong()
+                categoryRepository.update(
+                    CategoryUpdate(
+                        id = id,
+                        name = category.name,
+                        order = category.sortOrder.toLong(),
+                        flags = category.flags.toLong(),
+                    ),
+                )
+                return@withContext id
+            }
+
+            val newCat = Category.create(category.name).apply {
+                order = category.sortOrder
+                flags = category.flags
+            }
+            categoryRepository.insert(newCat)
+        }
+
+        override suspend fun applyRemoteLibraryEntry(
+            entry: RemoteLibraryEntry,
+            mappedLocalCategoryIds: List<Long>,
+        ) = withContext(RemoteSyncApplyContext) {
+            val existing = mangaRepository.getMangaByUrlAndSource(entry.mangaUrl, entry.sourceId)
+            val mangaId: Long? = if (existing?.id != null) {
+                val id = existing.id!!
+                mangaRepository.update(
+                    MangaUpdate(
+                        id = id,
+                        favorite = entry.inLibrary,
+                        dateAdded = entry.dateAdded.takeIf { it > 0L },
+                        title = entry.title.takeIf { it.isNotBlank() && existing.ogTitle.isBlank() },
+                        author = entry.author?.takeIf { existing.ogAuthor.isNullOrBlank() },
+                        artist = entry.artist?.takeIf { existing.ogArtist.isNullOrBlank() },
+                        description = entry.description?.takeIf { existing.ogDesc.isNullOrBlank() },
+                        genres = entry.genres?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+                            ?.takeIf { existing.ogGenre.isNullOrBlank() },
+                        thumbnailUrl = entry.thumbnailUrl?.takeIf { existing.thumbnail_url.isNullOrBlank() },
+                    ),
+                )
+                id
+            } else if (entry.inLibrary) {
+                val newManga = MangaImpl(source = entry.sourceId, url = entry.mangaUrl).apply {
+                    ogTitle = entry.title.ifBlank { entry.mangaUrl }
+                    ogAuthor = entry.author
+                    ogArtist = entry.artist
+                    ogDesc = entry.description
+                    ogGenre = entry.genres
+                    ogStatus = entry.status
+                    thumbnail_url = entry.thumbnailUrl
+                    favorite = true
+                    date_added = entry.dateAdded
+                    initialized = false
+                }
+                mangaRepository.insert(newManga)
+            } else {
+                null
+            }
+
+            if (mangaId != null) {
+                mangaRepository.setCategories(
+                    mangaId,
+                    if (entry.inLibrary) mappedLocalCategoryIds.distinct() else emptyList(),
+                )
+            }
         }
     }
 }
