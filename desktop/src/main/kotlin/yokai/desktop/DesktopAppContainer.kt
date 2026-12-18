@@ -33,6 +33,8 @@ import xyz.nulldev.androidcompat.androidCompatModule
 import xyz.nulldev.androidcompat.io.AndroidFiles
 import yokai.desktop.data.DesktopLocalSyncBridge
 import yokai.desktop.data.DesktopRepository
+import yokai.desktop.db.Category
+import yokai.desktop.db.Manga
 import yokai.desktop.extensions.DesktopRepoManager
 import yokai.sync.ChapterPositionStore
 import yokai.sync.OkHttpSyncTransport
@@ -116,11 +118,13 @@ class DesktopAppContainer : AutoCloseable {
         repository = DesktopRepository(paths.databaseFile)
         positionStore = ChapterPositionStore(SyncDriverFactory(paths.syncDatabaseFile).createDriver())
         syncConfigStore = SyncConfigStore()
+        val syncBridge = DesktopLocalSyncBridge(repository, positionStore)
         syncEngine = SyncEngine(
             positionStore = positionStore,
             configStore = syncConfigStore,
             transport = OkHttpSyncTransport(network.client),
-            localBridge = DesktopLocalSyncBridge(repository, positionStore),
+            localBridge = syncBridge,
+            localLibraryBridge = syncBridge,
         )
         loader = DesktopExtensionLoader(androidFiles, network)
         repoManager = DesktopRepoManager(network, protoBuf, json, loader, repository)
@@ -167,6 +171,105 @@ class DesktopAppContainer : AutoCloseable {
 
     fun updateSyncConfig(config: SyncConfig) {
         syncConfigStore.save(config)
+        triggerSyncAsync()
+    }
+
+    private suspend fun enqueueLibrarySnapshotForManga(manga: Manga, categoryIds: List<Long>) {
+        syncEngine.enqueueLocalLibraryChange(
+            sourceId = manga.source,
+            mangaUrl = manga.url,
+            inLibrary = manga.favorite,
+            dateAdded = manga.date_added,
+            title = manga.title,
+            author = manga.author,
+            artist = manga.artist,
+            description = manga.description,
+            genres = manga.genres,
+            status = manga.status.toInt(),
+            thumbnailUrl = manga.thumbnail_url,
+            localCategoryIds = categoryIds,
+        )
+    }
+
+    suspend fun toggleMangaFavoriteAndSync(mangaId: Long, favorite: Boolean): Manga? {
+        val updated = repository.setFavorite(mangaId, favorite) ?: return null
+        if (!favorite) {
+            repository.setMangaCategories(mangaId, emptyList())
+        }
+        val catIds = if (favorite) repository.getCategoryIdsForManga(mangaId) else emptyList()
+        enqueueLibrarySnapshotForManga(updated, catIds)
+        triggerSyncAsync()
+        return updated
+    }
+
+    suspend fun setMangaCategoriesAndSync(mangaId: Long, categoryIds: List<Long>) {
+        repository.setMangaCategories(mangaId, categoryIds)
+        val manga = repository.getMangaById(mangaId) ?: return
+        if (!manga.favorite) return
+        enqueueLibrarySnapshotForManga(manga, categoryIds)
+        triggerSyncAsync()
+    }
+
+    suspend fun createCategoryAndSync(name: String): Category {
+        val created = repository.createCategory(name)
+        syncEngine.enqueueLocalCategoryChange(
+            localId = created._id,
+            name = created.name,
+            sortOrder = created.sort_order.toInt(),
+            flags = created.flags.toInt(),
+            deleted = false,
+        )
+        triggerSyncAsync()
+        return created
+    }
+
+    suspend fun renameCategoryAndSync(categoryId: Long, newName: String) {
+        val existing = repository.getCategoryById(categoryId) ?: return
+        val updated = repository.updateCategory(
+            id = categoryId,
+            name = newName,
+            sortOrder = existing.sort_order,
+            flags = existing.flags,
+        ) ?: return
+        syncEngine.enqueueLocalCategoryChange(
+            localId = updated._id,
+            name = updated.name,
+            sortOrder = updated.sort_order.toInt(),
+            flags = updated.flags.toInt(),
+            deleted = false,
+        )
+        triggerSyncAsync()
+    }
+
+    suspend fun deleteCategoryAndSync(categoryId: Long) {
+        val existing = repository.getCategoryById(categoryId) ?: return
+        val affectedMangaIds = repository.snapshotLibraryEntriesForSync()
+            .filter { categoryId in it.localCategoryIds }
+        repository.deleteCategory(categoryId)
+        syncEngine.enqueueLocalCategoryChange(
+            localId = existing._id,
+            name = existing.name,
+            sortOrder = existing.sort_order.toInt(),
+            flags = existing.flags.toInt(),
+            deleted = true,
+        )
+        // Re-enqueue affected manga so server category lists stay consistent after deletion.
+        affectedMangaIds.forEach { entry ->
+            syncEngine.enqueueLocalLibraryChange(
+                sourceId = entry.sourceId,
+                mangaUrl = entry.mangaUrl,
+                inLibrary = entry.inLibrary,
+                dateAdded = entry.dateAdded,
+                title = entry.title,
+                author = entry.author,
+                artist = entry.artist,
+                description = entry.description,
+                genres = entry.genres,
+                status = entry.status,
+                thumbnailUrl = entry.thumbnailUrl,
+                localCategoryIds = entry.localCategoryIds.filterNot { it == categoryId },
+            )
+        }
         triggerSyncAsync()
     }
 

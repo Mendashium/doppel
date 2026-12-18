@@ -13,27 +13,38 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +52,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import yokai.desktop.DesktopAppContainer
+import yokai.desktop.db.Category
+
+private const val FILTER_ALL = -1L
+private const val FILTER_UNCATEGORIZED = -2L
 
 @Composable
 fun LibraryScreen(
@@ -52,14 +68,34 @@ fun LibraryScreen(
 ) {
     val libraryMangas by container.repository.observeLibraryMangas().collectAsState(initial = emptyList())
     val stats by container.repository.observeLibraryStats().collectAsState(initial = emptyList())
-    val statsMap = remember(stats) { stats.associateBy { it.manga_id } }
-    var filterQuery by remember { mutableStateOf("") }
+    val categories by container.repository.observeCategories().collectAsState(initial = emptyList())
+    val mangaCategories by container.repository.observeAllMangaCategories().collectAsState(initial = emptyList())
 
-    val filtered = remember(libraryMangas, filterQuery) {
-        if (filterQuery.isBlank()) {
-            libraryMangas
+    val statsMap = remember(stats) { stats.associateBy { it.manga_id } }
+    val mangaCategoryIdsMap = remember(mangaCategories) {
+        mangaCategories.groupBy(keySelector = { it.manga_id }, valueTransform = { it.category_id })
+            .mapValues { (_, ids) -> ids.toSet() }
+    }
+
+    var filterQuery by remember { mutableStateOf("") }
+    var selectedCategoryFilter by remember { mutableStateOf(FILTER_ALL) }
+    var showManageCategories by remember { mutableStateOf(false) }
+
+    val filtered = remember(libraryMangas, filterQuery, selectedCategoryFilter, mangaCategoryIdsMap, categories) {
+        val activeFilter = if (selectedCategoryFilter > 0L && categories.none { it._id == selectedCategoryFilter }) {
+            FILTER_ALL
         } else {
-            libraryMangas.filter { it.title.contains(filterQuery, ignoreCase = true) }
+            selectedCategoryFilter
+        }
+        libraryMangas.filter { manga ->
+            val matchesQuery = filterQuery.isBlank() || manga.title.contains(filterQuery, ignoreCase = true)
+            val assignedCats = mangaCategoryIdsMap[manga._id].orEmpty()
+            val matchesCat = when (activeFilter) {
+                FILTER_ALL -> true
+                FILTER_UNCATEGORIZED -> assignedCats.isEmpty()
+                else -> activeFilter in assignedCats
+            }
+            matchesQuery && matchesCat
         }
     }
 
@@ -77,17 +113,58 @@ fun LibraryScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            OutlinedTextField(
-                value = filterQuery,
-                onValueChange = { filterQuery = it },
-                placeholder = { Text("Filter library...") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.width(280.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = { showManageCategories = true }) {
+                    Icon(Icons.Outlined.Category, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Categories")
+                }
+                OutlinedTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    placeholder = { Text("Filter library...") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.width(260.dp),
+                )
+            }
         }
 
-        Spacer(Modifier.height(16.dp))
+        if (categories.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = FILTER_ALL) {
+                    FilterChip(
+                        selected = selectedCategoryFilter == FILTER_ALL,
+                        onClick = { selectedCategoryFilter = FILTER_ALL },
+                        label = { Text("All (${libraryMangas.size})") },
+                    )
+                }
+                items(categories, key = { it._id }) { category ->
+                    val count = libraryMangas.count { category._id in mangaCategoryIdsMap[it._id].orEmpty() }
+                    FilterChip(
+                        selected = selectedCategoryFilter == category._id,
+                        onClick = { selectedCategoryFilter = category._id },
+                        label = { Text("${category.name} ($count)") },
+                    )
+                }
+                item(key = FILTER_UNCATEGORIZED) {
+                    val uncategorizedCount = libraryMangas.count { mangaCategoryIdsMap[it._id].isNullOrEmpty() }
+                    if (uncategorizedCount > 0) {
+                        FilterChip(
+                            selected = selectedCategoryFilter == FILTER_UNCATEGORIZED,
+                            onClick = { selectedCategoryFilter = FILTER_UNCATEGORIZED },
+                            label = { Text("Uncategorized ($uncategorizedCount)") },
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
 
         if (libraryMangas.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -95,7 +172,7 @@ fun LibraryScreen(
                     Text("Your library is empty", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Add an extension repo, install a source, and bookmark manga to read on Windows.",
+                        "Add an extension repo, install a source, and add manga to library on Windows.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -172,5 +249,128 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (showManageCategories) {
+        ManageCategoriesDialog(
+            container = container,
+            categories = categories,
+            onDismiss = { showManageCategories = false },
+        )
+    }
+}
+
+@Composable
+private fun ManageCategoriesDialog(
+    container: DesktopAppContainer,
+    categories: List<Category>,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var newCategoryName by remember { mutableStateOf("") }
+    var renamingCategory by remember { mutableStateOf<Category?>(null) }
+    var renameText by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Manage Categories") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = newCategoryName,
+                        onValueChange = { newCategoryName = it },
+                        label = { Text("New category") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        enabled = newCategoryName.isNotBlank(),
+                        onClick = {
+                            val name = newCategoryName.trim()
+                            newCategoryName = ""
+                            scope.launch { container.createCategoryAndSync(name) }
+                        },
+                    ) {
+                        Text("Add")
+                    }
+                }
+
+                if (categories.isEmpty()) {
+                    Text(
+                        "No categories yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.height(220.dp).fillMaxWidth(),
+                    ) {
+                        items(categories, key = { it._id }) { category ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    category.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(onClick = {
+                                    renamingCategory = category
+                                    renameText = category.name
+                                }) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Rename category")
+                                }
+                                IconButton(onClick = {
+                                    scope.launch { container.deleteCategoryAndSync(category._id) }
+                                }) {
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete category")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
+
+    val editing = renamingCategory
+    if (editing != null) {
+        AlertDialog(
+            onDismissRequest = { renamingCategory = null },
+            title = { Text("Rename Category") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("Category name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = renameText.isNotBlank(),
+                    onClick = {
+                        val trimmed = renameText.trim()
+                        renamingCategory = null
+                        scope.launch { container.renameCategoryAndSync(editing._id, trimmed) }
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingCategory = null }) { Text("Cancel") }
+            },
+        )
     }
 }

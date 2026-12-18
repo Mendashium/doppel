@@ -1,0 +1,18 @@
+CREATE TABLE IF NOT EXISTS category (
+    _id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    flags INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS manga_category (
+    _id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    manga_id INTEGER NOT NULL,
+    category_id INTEGER NOT NULL,
+    UNIQUE(manga_id, category_id),
+    FOREIGN KEY(manga_id) REFERENCES manga(_id) ON DELETE CASCADE,
+    FOREIGN KEY(category_id) REFERENCES category(_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_manga_category_manga_id ON manga_category(manga_id);
+CREATE INDEX IF NOT EXISTS idx_manga_category_category_id ON manga_category(category_id);

@@ -9,36 +9,63 @@ import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import yokai.desktop.db.Category
 import yokai.desktop.db.Chapter
 import yokai.desktop.db.DesktopDatabase
 import yokai.desktop.db.Extension_repo
 import yokai.desktop.db.Manga
+import yokai.desktop.db.Manga_category
 import yokai.desktop.db.SelectLibraryChapterStats
 import yokai.desktop.db.Trusted_extension
 import yokai.domain.chapter.services.ChapterRecognition
+import yokai.sync.CategoryIdGenerator
 import yokai.sync.ChapterPositionStore
 import yokai.sync.ChapterProgressSnapshot
+import yokai.sync.LocalCategorySnapshot
+import yokai.sync.LocalLibrarySnapshot
+import yokai.sync.RemoteCategoryRecord
 import yokai.sync.RemoteChapterProgress
+import yokai.sync.RemoteLibraryEntry
 import yokai.sync.SyncLocalChapterBridge
 
 class DesktopRepository(dbPath: Path) {
     private val driver = JdbcSqliteDriver("jdbc:sqlite:${dbPath.toAbsolutePath()}").apply {
         execute(null, "PRAGMA foreign_keys = ON;", 0)
-        // Create tables cleanly if opening a fresh database file; harmless if they already exist.
-        runCatching {
-            val check = executeQuery(
+        val schemaVersion = DesktopDatabase.Schema.version
+        val currentVersion = runCatching {
+            executeQuery(
                 null,
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='manga';",
+                "PRAGMA user_version;",
                 { cursor ->
-                    app.cash.sqldelight.db.QueryResult.Value(cursor.next().value)
+                    if (cursor.next().value) {
+                        app.cash.sqldelight.db.QueryResult.Value(cursor.getLong(0) ?: 0L)
+                    } else {
+                        app.cash.sqldelight.db.QueryResult.Value(0L)
+                    }
                 },
                 0,
             ).value
-            if (!check) {
+        }.getOrDefault(0L)
+
+        if (currentVersion == 0L) {
+            val hasMangaTable = runCatching {
+                executeQuery(
+                    null,
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='manga';",
+                    { cursor -> app.cash.sqldelight.db.QueryResult.Value(cursor.next().value) },
+                    0,
+                ).value
+            }.getOrDefault(false)
+
+            if (!hasMangaTable) {
                 DesktopDatabase.Schema.create(this)
+            } else if (schemaVersion > 1L) {
+                DesktopDatabase.Schema.migrate(this, 1L, schemaVersion)
             }
-        }.getOrElse {
-            DesktopDatabase.Schema.create(this)
+            execute(null, "PRAGMA user_version=$schemaVersion;", 0)
+        } else if (currentVersion < schemaVersion) {
+            DesktopDatabase.Schema.migrate(this, currentVersion, schemaVersion)
+            execute(null, "PRAGMA user_version=$schemaVersion;", 0)
         }
     }
 
@@ -59,6 +86,12 @@ class DesktopRepository(dbPath: Path) {
 
     fun observeChapters(mangaId: Long): Flow<List<Chapter>> =
         q.selectChaptersByMangaId(mangaId).asFlow().mapToList(Dispatchers.IO)
+
+    fun observeCategories(): Flow<List<Category>> =
+        q.selectAllCategories().asFlow().mapToList(Dispatchers.IO)
+
+    fun observeAllMangaCategories(): Flow<List<Manga_category>> =
+        q.selectAllMangaCategories().asFlow().mapToList(Dispatchers.IO)
 
     suspend fun getRepos(): List<Extension_repo> = withContext(Dispatchers.IO) {
         q.selectAllRepos().executeAsList()
@@ -230,6 +263,153 @@ class DesktopRepository(dbPath: Path) {
             id = match._id,
         )
         true
+    }
+
+    suspend fun getCategories(): List<Category> = withContext(Dispatchers.IO) {
+        q.selectAllCategories().executeAsList()
+    }
+
+    suspend fun getCategoryById(id: Long): Category? = withContext(Dispatchers.IO) {
+        q.selectCategoryById(id).executeAsOneOrNull()
+    }
+
+    suspend fun getCategoryIdsForManga(mangaId: Long): List<Long> = withContext(Dispatchers.IO) {
+        q.selectCategoryIdsForManga(mangaId).executeAsList()
+    }
+
+    suspend fun createCategory(name: String): Category = withContext(Dispatchers.IO) {
+        val nextOrder = (q.selectAllCategories().executeAsList().maxOfOrNull { it.sort_order } ?: -1L) + 1L
+        val insertedId = db.transactionWithResult {
+            q.insertCategory(name = name.trim(), sort_order = nextOrder, flags = 0L)
+            q.selectLastInsertedRowId().executeAsOne()
+        }
+        q.selectCategoryById(insertedId).executeAsOne()
+    }
+
+    suspend fun updateCategory(id: Long, name: String, sortOrder: Long, flags: Long): Category? =
+        withContext(Dispatchers.IO) {
+            q.updateCategory(name = name.trim(), sort_order = sortOrder, flags = flags, id = id)
+            q.selectCategoryById(id).executeAsOneOrNull()
+        }
+
+    suspend fun deleteCategory(id: Long) = withContext(Dispatchers.IO) {
+        q.deleteCategory(id)
+    }
+
+    suspend fun setMangaCategories(mangaId: Long, categoryIds: List<Long>) = withContext(Dispatchers.IO) {
+        db.transaction {
+            q.deleteMangaCategoriesByMangaId(mangaId)
+            categoryIds.distinct().forEach { catId ->
+                q.insertMangaCategory(mangaId, catId)
+            }
+        }
+    }
+
+    suspend fun snapshotCategoriesForSync(): List<LocalCategorySnapshot> = withContext(Dispatchers.IO) {
+        q.selectAllCategories().executeAsList().map { row ->
+            LocalCategorySnapshot(
+                localId = row._id,
+                name = row.name,
+                sortOrder = row.sort_order.toInt(),
+                flags = row.flags.toInt(),
+            )
+        }
+    }
+
+    suspend fun snapshotLibraryEntriesForSync(): List<LocalLibrarySnapshot> = withContext(Dispatchers.IO) {
+        val categoryMap = q.selectAllMangaCategories().executeAsList()
+            .groupBy(keySelector = { it.manga_id }, valueTransform = { it.category_id })
+        q.selectFavoriteMangas().executeAsList().map { manga ->
+            LocalLibrarySnapshot(
+                sourceId = manga.source,
+                mangaUrl = manga.url,
+                inLibrary = manga.favorite,
+                dateAdded = manga.date_added,
+                title = manga.title,
+                author = manga.author,
+                artist = manga.artist,
+                description = manga.description,
+                genres = manga.genres,
+                status = manga.status.toInt(),
+                thumbnailUrl = manga.thumbnail_url,
+                localCategoryIds = categoryMap[manga._id].orEmpty(),
+            )
+        }
+    }
+
+    suspend fun applyRemoteCategory(
+        remote: RemoteCategoryRecord,
+        existingLocalId: Long?,
+    ): Long? = withContext(Dispatchers.IO) {
+        if (remote.deleted) {
+            if (existingLocalId != null) {
+                q.deleteCategory(existingLocalId)
+            }
+            return@withContext null
+        }
+
+        if (existingLocalId != null && q.selectCategoryById(existingLocalId).executeAsOneOrNull() != null) {
+            q.updateCategory(
+                name = remote.name,
+                sort_order = remote.sortOrder.toLong(),
+                flags = remote.flags.toLong(),
+                id = existingLocalId,
+            )
+            return@withContext existingLocalId
+        }
+
+        // First-sync match: reuse an existing unmapped pre-sync category with the same normalized name.
+        val matchingLegacy = q.selectAllCategories().executeAsList().firstOrNull {
+            CategoryIdGenerator.deriveLegacySyncId(it.name) == remote.syncId
+        }
+        if (matchingLegacy != null) {
+            q.updateCategory(
+                name = remote.name,
+                sort_order = remote.sortOrder.toLong(),
+                flags = remote.flags.toLong(),
+                id = matchingLegacy._id,
+            )
+            return@withContext matchingLegacy._id
+        }
+
+        db.transactionWithResult {
+            q.insertCategory(
+                name = remote.name,
+                sort_order = remote.sortOrder.toLong(),
+                flags = remote.flags.toLong(),
+            )
+            q.selectLastInsertedRowId().executeAsOne()
+        }
+    }
+
+    suspend fun applyRemoteLibraryEntry(
+        entry: RemoteLibraryEntry,
+        mappedLocalCategoryIds: List<Long>,
+    ) = withContext(Dispatchers.IO) {
+        db.transaction {
+            q.upsertMangaFromRemoteSync(
+                source = entry.sourceId,
+                url = entry.mangaUrl,
+                title = entry.title,
+                artist = entry.artist,
+                author = entry.author,
+                description = entry.description,
+                genres = entry.genres,
+                status = entry.status.toLong(),
+                thumbnail_url = entry.thumbnailUrl,
+                favorite = entry.inLibrary,
+                date_added = entry.dateAdded,
+            )
+            val mangaRow = q.selectMangaBySourceAndUrl(entry.sourceId, entry.mangaUrl).executeAsOne()
+            q.deleteMangaCategoriesByMangaId(mangaRow._id)
+            if (entry.inLibrary) {
+                mappedLocalCategoryIds.distinct().forEach { catId ->
+                    if (q.selectCategoryById(catId).executeAsOneOrNull() != null) {
+                        q.insertMangaCategory(mangaRow._id, catId)
+                    }
+                }
+            }
+        }
     }
 
     fun close() {

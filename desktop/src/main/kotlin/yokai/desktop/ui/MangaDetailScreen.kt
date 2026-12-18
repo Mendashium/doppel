@@ -21,20 +21,25 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yokai.desktop.DesktopAppContainer
+import yokai.desktop.db.Category
 import yokai.desktop.db.Chapter
 import yokai.desktop.db.Manga
 import yokai.sync.ChapterPositionStore
@@ -69,6 +75,12 @@ fun MangaDetailScreen(
     val scope = rememberCoroutineScope()
     var manga by remember(mangaId) { mutableStateOf<Manga?>(null) }
     val chapters by container.repository.observeChapters(mangaId).collectAsState(initial = emptyList())
+    val allCategories by container.repository.observeCategories().collectAsState(initial = emptyList())
+    val allMangaCategories by container.repository.observeAllMangaCategories().collectAsState(initial = emptyList())
+    val assignedCategoryIds = remember(allMangaCategories, mangaId) {
+        allMangaCategories.filter { it.manga_id == mangaId }.map { it.category_id }.toSet()
+    }
+    var showCategoryDialog by remember(mangaId) { mutableStateOf(false) }
     var isRefreshing by remember(mangaId) { mutableStateOf(false) }
     var errorMessage by remember(mangaId) { mutableStateOf<String?>(null) }
 
@@ -213,7 +225,7 @@ fun MangaDetailScreen(
                         onClick = {
                             scope.launch {
                                 val nextFav = !currentManga.favorite
-                                manga = container.repository.setFavorite(currentManga._id, nextFav)
+                                manga = container.toggleMangaFavoriteAndSync(currentManga._id, nextFav)
                             }
                         },
                     ) {
@@ -224,6 +236,17 @@ fun MangaDetailScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(if (currentManga.favorite) "In Library" else "Add to Library")
+                    }
+
+                    if (currentManga.favorite) {
+                        OutlinedButton(onClick = { showCategoryDialog = true }) {
+                            Icon(Icons.Outlined.Category, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (assignedCategoryIds.isEmpty()) "Categories"
+                                else "Categories (${assignedCategoryIds.size})",
+                            )
+                        }
                     }
 
                     if (resumeChapter != null) {
@@ -371,6 +394,109 @@ fun MangaDetailScreen(
             }
         }
     }
+
+    if (showCategoryDialog) {
+        SetMangaCategoriesDialog(
+            container = container,
+            mangaId = currentManga._id,
+            categories = allCategories,
+            initialSelected = assignedCategoryIds,
+            onDismiss = { showCategoryDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun SetMangaCategoriesDialog(
+    container: DesktopAppContainer,
+    mangaId: Long,
+    categories: List<Category>,
+    initialSelected: Set<Long>,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var selected by remember(initialSelected) { mutableStateOf(initialSelected) }
+    var quickNewName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Assign Categories") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = quickNewName,
+                        onValueChange = { quickNewName = it },
+                        label = { Text("New category") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        enabled = quickNewName.isNotBlank(),
+                        onClick = {
+                            val name = quickNewName.trim()
+                            quickNewName = ""
+                            scope.launch {
+                                val created = container.createCategoryAndSync(name)
+                                selected = selected + created._id
+                            }
+                        },
+                    ) {
+                        Text("Add")
+                    }
+                }
+
+                if (categories.isEmpty()) {
+                    Text(
+                        "Create a category above to organize this manga.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.height(200.dp).fillMaxWidth()) {
+                        items(categories, key = { it._id }) { category ->
+                            val isChecked = category._id in selected
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selected = if (isChecked) selected - category._id else selected + category._id
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = { checked ->
+                                        selected = if (checked) selected + category._id else selected - category._id
+                                    },
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(category.name, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val chosen = selected.toList()
+                    onDismiss()
+                    scope.launch { container.setMangaCategoriesAndSync(mangaId, chosen) }
+                },
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 private fun statusLabel(status: Int): String = when (status) {
