@@ -57,6 +57,7 @@ import kotlinx.coroutines.withContext
 import yokai.desktop.DesktopAppContainer
 import yokai.desktop.db.Chapter
 import yokai.desktop.db.Manga
+import yokai.sync.ChapterPositionStore
 
 @Composable
 fun MangaDetailScreen(
@@ -104,6 +105,7 @@ fun MangaDetailScreen(
                     initialized = true,
                 )
                 container.repository.syncChapters(updatedManga, update.chapters)
+                container.syncEngine.applyPendingForManga(updatedManga.source, updatedManga.url)
                 manga = container.repository.getMangaById(mangaId)
             }.onFailure { err ->
                 errorMessage = err.message ?: err::class.java.simpleName
@@ -290,7 +292,27 @@ fun MangaDetailScreen(
                         Row {
                             IconButton(onClick = {
                                 scope.launch {
-                                    container.repository.toggleBookmark(chapter._id, !chapter.bookmark)
+                                    val newBookmark = !chapter.bookmark
+                                    container.repository.toggleBookmark(chapter._id, newBookmark)
+                                    val savedPos = container.positionStore.getPosition(
+                                        currentManga.source,
+                                        currentManga.url,
+                                        chapter.url,
+                                    )
+                                    val resolved = ChapterPositionStore.resolveRestorePosition(
+                                        chapter.last_page_read.toInt(),
+                                        savedPos,
+                                    )
+                                    container.syncEngine.enqueueLocalChange(
+                                        sourceId = currentManga.source,
+                                        mangaUrl = currentManga.url,
+                                        chapterUrl = chapter.url,
+                                        read = chapter.read,
+                                        bookmark = newBookmark,
+                                        pageNumber = resolved.pageNumber,
+                                        offsetFraction = resolved.offsetFraction,
+                                    )
+                                    container.triggerSyncAsync()
                                 }
                             }) {
                                 Icon(
@@ -300,11 +322,42 @@ fun MangaDetailScreen(
                             }
                             IconButton(onClick = {
                                 scope.launch {
+                                    val newRead = !chapter.read
+                                    val newLastPage = if (!newRead) 0 else chapter.last_page_read.toInt()
+                                    val newFraction = if (!newRead) {
+                                        0f
+                                    } else {
+                                        val savedPos = container.positionStore.getPosition(
+                                            currentManga.source,
+                                            currentManga.url,
+                                            chapter.url,
+                                        )
+                                        ChapterPositionStore.resolveRestorePosition(newLastPage, savedPos).offsetFraction
+                                    }
                                     container.repository.saveChapterProgress(
                                         chapterId = chapter._id,
-                                        lastPageRead = if (!chapter.read) 0 else chapter.last_page_read.toInt(),
-                                        read = !chapter.read,
+                                        lastPageRead = newLastPage,
+                                        read = newRead,
                                     )
+                                    if (!newRead) {
+                                        container.positionStore.savePosition(
+                                            sourceId = currentManga.source,
+                                            mangaUrl = currentManga.url,
+                                            chapterUrl = chapter.url,
+                                            pageNumber = 0,
+                                            offsetFraction = 0f,
+                                        )
+                                    }
+                                    container.syncEngine.enqueueLocalChange(
+                                        sourceId = currentManga.source,
+                                        mangaUrl = currentManga.url,
+                                        chapterUrl = chapter.url,
+                                        read = newRead,
+                                        bookmark = chapter.bookmark,
+                                        pageNumber = newLastPage,
+                                        offsetFraction = newFraction,
+                                    )
+                                    container.triggerSyncAsync()
                                 }
                             }) {
                                 Icon(

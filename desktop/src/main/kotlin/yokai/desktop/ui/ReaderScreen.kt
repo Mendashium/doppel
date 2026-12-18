@@ -31,7 +31,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.NavigateBefore
 import androidx.compose.material.icons.automirrored.outlined.NavigateNext
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
@@ -116,6 +118,7 @@ private class LatestReaderState(
     var pageIndex: Int = 0,
     var offsetFraction: Float = 0f,
     var isAtEnd: Boolean = false,
+    var bookmark: Boolean = false,
 )
 
 @Composable
@@ -141,6 +144,7 @@ fun ReaderScreen(
     var manga by remember(mangaId) { mutableStateOf<Manga?>(null) }
     var chapters by remember(mangaId) { mutableStateOf<List<Chapter>>(emptyList()) }
     var currentChapter by remember(chapterId) { mutableStateOf<Chapter?>(null) }
+    var isBookmarked by remember(chapterId) { mutableStateOf(false) }
     var pages by remember(chapterId) { mutableStateOf<List<Page>>(emptyList()) }
     var currentPageIndex by remember(chapterId) { mutableIntStateOf(initialPage.coerceAtLeast(0)) }
     var activeOffsetFraction by remember(chapterId) { mutableFloatStateOf(0f) }
@@ -174,6 +178,7 @@ fun ReaderScreen(
         val clamped = idx.coerceIn(0, targetPages.lastIndex)
         val clampedFraction = fraction.coerceIn(0f, 1f)
         val markRead = reachedEnd || clamped >= targetPages.lastIndex || targetChapter.read
+        val editedAt = System.currentTimeMillis()
         container.appScope.launch {
             container.repository.saveChapterProgress(chapterId, clamped, markRead)
             container.positionStore.savePosition(
@@ -182,6 +187,17 @@ fun ReaderScreen(
                 chapterUrl = targetChapter.url,
                 pageNumber = clamped,
                 offsetFraction = clampedFraction,
+                updatedAt = editedAt,
+            )
+            container.syncEngine.enqueueLocalChange(
+                sourceId = targetManga.source,
+                mangaUrl = targetManga.url,
+                chapterUrl = targetChapter.url,
+                read = markRead,
+                bookmark = latestState.bookmark,
+                pageNumber = clamped,
+                offsetFraction = clampedFraction,
+                editedAt = editedAt,
             )
         }
     }
@@ -196,8 +212,10 @@ fun ReaderScreen(
         manga = loadedManga
         chapters = loadedChapters
         currentChapter = loadedChapter
+        isBookmarked = loadedChapter?.bookmark == true
         latestState.manga = loadedManga
         latestState.chapter = loadedChapter
+        latestState.bookmark = loadedChapter?.bookmark == true
 
         val source = loadedManga?.let { container.repoManager.sourceById(it.source) }
         if (loadedManga == null || loadedChapter == null || source == null) {
@@ -495,6 +513,7 @@ fun ReaderScreen(
             if (pendingRestore == null && latestState.pages.isNotEmpty()) {
                 persistProgressSnapshot()
             }
+            container.triggerSyncAsync()
         }
     }
 
@@ -604,9 +623,31 @@ fun ReaderScreen(
         ReaderTopHud(
             mangaTitle = manga?.title.orEmpty(),
             chapterName = currentChapter?.name.orEmpty(),
+            isBookmarked = isBookmarked,
             readerMode = readerMode,
             fitMode = fitMode,
             onBack = onBack,
+            onToggleBookmark = {
+                val targetBookmark = !isBookmarked
+                isBookmarked = targetBookmark
+                latestState.bookmark = targetBookmark
+                val m = latestState.manga
+                val c = latestState.chapter
+                if (m != null && c != null) {
+                    container.appScope.launch {
+                        container.repository.toggleBookmark(c._id, targetBookmark)
+                        container.syncEngine.enqueueLocalChange(
+                            sourceId = m.source,
+                            mangaUrl = m.url,
+                            chapterUrl = c.url,
+                            read = latestState.isAtEnd || c.read,
+                            bookmark = targetBookmark,
+                            pageNumber = latestState.pageIndex,
+                            offsetFraction = latestState.offsetFraction,
+                        )
+                    }
+                }
+            },
             onToggleReaderMode = {
                 val target = if (readerMode == DesktopReaderMode.LONG_STRIP) {
                     DesktopReaderMode.SINGLE_PAGE
@@ -724,9 +765,11 @@ fun ReaderScreen(
 private fun ReaderTopHud(
     mangaTitle: String,
     chapterName: String,
+    isBookmarked: Boolean,
     readerMode: DesktopReaderMode,
     fitMode: FitMode,
     onBack: () -> Unit,
+    onToggleBookmark: () -> Unit,
     onToggleReaderMode: () -> Unit,
     onToggleFitMode: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -779,6 +822,14 @@ private fun ReaderTopHud(
                     Spacer(Modifier.width(6.dp))
                     Text(if (fitMode == FitMode.FIT_SCREEN) "Fit Screen" else "Fit Width", color = Color.White)
                 }
+            }
+
+            IconButton(onClick = onToggleBookmark) {
+                Icon(
+                    imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    contentDescription = "Bookmark Chapter",
+                    tint = Color.White,
+                )
             }
 
             IconButton(onClick = onOpenSettings) {

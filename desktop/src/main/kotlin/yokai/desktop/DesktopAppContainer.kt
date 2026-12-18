@@ -16,6 +16,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -29,10 +31,15 @@ import xyz.nulldev.androidcompat.AndroidCompat
 import xyz.nulldev.androidcompat.AndroidCompatInitializer
 import xyz.nulldev.androidcompat.androidCompatModule
 import xyz.nulldev.androidcompat.io.AndroidFiles
+import yokai.desktop.data.DesktopLocalSyncBridge
 import yokai.desktop.data.DesktopRepository
 import yokai.desktop.extensions.DesktopRepoManager
 import yokai.sync.ChapterPositionStore
+import yokai.sync.OkHttpSyncTransport
+import yokai.sync.SyncConfig
+import yokai.sync.SyncConfigStore
 import yokai.sync.SyncDriverFactory
+import yokai.sync.SyncEngine
 
 class DesktopRuntimeApplication : Application()
 
@@ -60,6 +67,8 @@ class DesktopAppContainer : AutoCloseable {
     val network: NetworkHelper
     val repository: DesktopRepository
     val positionStore: ChapterPositionStore
+    val syncConfigStore: SyncConfigStore
+    val syncEngine: SyncEngine
     val loader: DesktopExtensionLoader
     val repoManager: DesktopRepoManager
     val imageLoader: ImageLoader
@@ -106,6 +115,13 @@ class DesktopAppContainer : AutoCloseable {
 
         repository = DesktopRepository(paths.databaseFile)
         positionStore = ChapterPositionStore(SyncDriverFactory(paths.syncDatabaseFile).createDriver())
+        syncConfigStore = SyncConfigStore()
+        syncEngine = SyncEngine(
+            positionStore = positionStore,
+            configStore = syncConfigStore,
+            transport = OkHttpSyncTransport(network.client),
+            localBridge = DesktopLocalSyncBridge(repository, positionStore),
+        )
         loader = DesktopExtensionLoader(androidFiles, network)
         repoManager = DesktopRepoManager(network, protoBuf, json, loader, repository)
 
@@ -131,6 +147,27 @@ class DesktopAppContainer : AutoCloseable {
                 runCatching { repoManager.refreshAllRepos() }
             }
         }
+        appScope.launch {
+            syncEngine.refreshStatusSnapshot()
+            syncEngine.syncNow()
+            while (isActive) {
+                delay(30_000)
+                if (syncConfigStore.load().isConfigured && syncEngine.status.value.pendingOutboxCount > 0L) {
+                    syncEngine.syncNow()
+                }
+            }
+        }
+    }
+
+    fun triggerSyncAsync() {
+        appScope.launch {
+            syncEngine.syncNow()
+        }
+    }
+
+    fun updateSyncConfig(config: SyncConfig) {
+        syncConfigStore.save(config)
+        triggerSyncAsync()
     }
 
     override fun close() {

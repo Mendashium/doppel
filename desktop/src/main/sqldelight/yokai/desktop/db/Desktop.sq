@@ -165,3 +165,25 @@ SELECT
     MAX(CASE WHEN last_page_read > 0 THEN _id ELSE NULL END) AS resume_chapter_id
 FROM chapter
 GROUP BY manga_id;
+
+selectChapterByMangaSourceAndUrl:
+SELECT chapter.*
+FROM chapter
+INNER JOIN manga ON chapter.manga_id = manga._id
+WHERE manga.source = :source
+  AND manga.url = :manga_url
+  AND chapter.url = :chapter_url
+LIMIT 1;
+
+applyRemoteChapterProgressById:
+UPDATE chapter
+SET read = :read,
+    bookmark = :bookmark,
+    last_page_read = :last_page_read
+WHERE _id = :id;
+
+selectAllMangaChaptersForSync:
+SELECT manga.source, manga.url AS manga_url, chapter.url AS chapter_url,
+       chapter.read, chapter.bookmark, chapter.last_page_read
+FROM chapter
+INNER JOIN manga ON chapter.manga_id = manga._id;

@@ -16,6 +16,9 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
+import java.awt.event.WindowEvent
+import java.awt.event.WindowFocusListener
 import kotlin.system.exitProcess
 import yokai.desktop.ui.BrowseSourceScreen
 import yokai.desktop.ui.ExtensionsScreen
@@ -46,6 +51,7 @@ import yokai.desktop.ui.LibraryScreen
 import yokai.desktop.ui.MangaDetailScreen
 import yokai.desktop.ui.ReaderScreen
 import yokai.desktop.ui.SourcesScreen
+import yokai.desktop.ui.SyncSettingsDialog
 
 fun main() = application {
     val container = remember { DesktopAppContainer() }
@@ -66,6 +72,22 @@ fun main() = application {
         state = windowState,
         title = "YokaiWin",
     ) {
+        DisposableEffect(window) {
+            var lastFocusSyncAt = 0L
+            val listener = object : WindowFocusListener {
+                override fun windowGainedFocus(e: WindowEvent?) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastFocusSyncAt >= 5_000L || container.syncEngine.status.value.pendingOutboxCount > 0L) {
+                        lastFocusSyncAt = now
+                        container.triggerSyncAsync()
+                    }
+                }
+
+                override fun windowLostFocus(e: WindowEvent?) = Unit
+            }
+            window.addWindowFocusListener(listener)
+            onDispose { window.removeWindowFocusListener(listener) }
+        }
         YokaiDesktopRoot(container)
     }
 }
@@ -73,6 +95,8 @@ fun main() = application {
 @Composable
 private fun YokaiDesktopRoot(container: DesktopAppContainer) {
     var darkTheme by remember { mutableStateOf(true) }
+    var showSyncDialog by remember { mutableStateOf(false) }
+    val syncStatus by container.syncEngine.status.collectAsState()
     val backStack = remember { mutableStateListOf<DesktopRoute>(DesktopRoute.Library) }
     val currentRoute = backStack.last()
 
@@ -130,6 +154,22 @@ private fun YokaiDesktopRoot(container: DesktopAppContainer) {
                             label = { Text("Extensions") },
                         )
                         Spacer(Modifier.weight(1f))
+                        NavigationRailItem(
+                            selected = showSyncDialog,
+                            onClick = { showSyncDialog = true },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (syncStatus.pendingOutboxCount > 0L) {
+                                            Badge { Text("${syncStatus.pendingOutboxCount}") }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Outlined.Sync, contentDescription = "Sync")
+                                }
+                            },
+                            label = { Text("Sync") },
+                        )
                         IconButton(
                             onClick = { darkTheme = !darkTheme },
                             modifier = Modifier.padding(bottom = 12.dp),
@@ -194,5 +234,12 @@ private fun YokaiDesktopRoot(container: DesktopAppContainer) {
                 }
             }
         }
+    }
+
+    if (showSyncDialog) {
+        SyncSettingsDialog(
+            container = container,
+            onDismiss = { showSyncDialog = false },
+        )
     }
 }
