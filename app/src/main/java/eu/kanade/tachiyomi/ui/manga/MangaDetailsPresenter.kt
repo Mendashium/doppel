@@ -88,6 +88,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import yokai.sync.android.AndroidSyncManager
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -561,6 +562,7 @@ class MangaDetailsPresenter(
 
     private suspend fun applyChapterListUpdate(networkChapters: List<SChapter>, manualFetch: Boolean) {
         val (added, removed) = syncChaptersWithSource(networkChapters, manga, source)
+        AndroidSyncManager.applyPendingForManga(manga)
         if (added.isNotEmpty()) {
             if (manga.shouldDownloadNewChapters(preferences) && manualFetch) {
                 downloadChapters(
@@ -624,6 +626,7 @@ class MangaDetailsPresenter(
                 it.toProgressUpdate()
             }
             updateChapter.awaitAll(updates)
+            AndroidSyncManager.recordChapterUpdates(manga, selectedChapters.map { it.chapter })
             getChapters()
             withUIContext { view?.updateChapters() }
         }
@@ -651,6 +654,11 @@ class MangaDetailsPresenter(
                 it.toProgressUpdate()
             }
             updateChapter.awaitAll(updates)
+            AndroidSyncManager.recordChapterUpdates(
+                manga = manga,
+                chapters = selectedChapters.map { it.chapter },
+                resetPositionIfUnread = !read,
+            )
             if (read && deleteNow && preferences.removeAfterMarkedAsRead().get()) {
                 deleteChapters(selectedChapters, false)
             }

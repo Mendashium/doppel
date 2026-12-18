@@ -85,6 +85,13 @@ class SettingsMainController : SettingsLegacyController(), FloatingSearchInterfa
             titleRes = MR.strings.tracking
             onClick { navigateTo(SettingsTrackingController()) }
         }
+        preference {
+            iconRes = R.drawable.ic_sync_24dp
+            iconTint = tintColor
+            title = "Progress Sync"
+            summary = "Sync read status, bookmarks, and position with Windows"
+            onClick { navigateTo(SettingsSyncController()) }
+        }
         preferenceLongClickable {
             iconRes = R.drawable.ic_storage_24dp
             iconTint = tintColor

@@ -84,6 +84,7 @@ import yokai.core.migration.migrations.migrations
 import yokai.domain.base.BasePreferences
 import yokai.domain.storage.StorageManager
 import yokai.i18n.MR
+import yokai.sync.android.AndroidSyncManager
 import yokai.util.lang.getString
 
 open class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factory {
@@ -114,6 +115,7 @@ open class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.F
             modules(preferenceModule(this@App), appModule(this@App), domainModule())
         }
         initExpensiveComponents(this)
+        AndroidSyncManager.init(this)
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
 
@@ -213,6 +215,10 @@ open class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.F
                 preference.set(BuildConfig.VERSION_CODE)
             },
         )
+    }
+
+    override fun onStart(owner: LifecycleOwner) {
+        AndroidSyncManager.triggerSync()
     }
 
     override fun onPause(owner: LifecycleOwner) {

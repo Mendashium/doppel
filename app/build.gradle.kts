@@ -153,6 +153,7 @@ dependencies {
     implementation(projects.i18n)
     implementation(projects.presentation.core)
     implementation(projects.source.api)
+    implementation(projects.sync)
 
     // Compose
     implementation(platform(compose.bom))

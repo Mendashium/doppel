@@ -43,6 +43,7 @@ import eu.kanade.tachiyomi.ui.reader.settings.ReadingModeType
 import eu.kanade.tachiyomi.util.chapter.ChapterFilter
 import eu.kanade.tachiyomi.util.chapter.ChapterSort
 import eu.kanade.tachiyomi.util.chapter.ChapterUtil.Companion.preferredChapterName
+import yokai.sync.android.AndroidSyncManager
 import eu.kanade.tachiyomi.util.chapter.syncChaptersWithSource
 import eu.kanade.tachiyomi.util.chapter.updateTrackChapterRead
 import eu.kanade.tachiyomi.util.isLocal
@@ -169,6 +170,9 @@ class ReaderViewModel(
     private var hasTrackers: Boolean = false
     private suspend fun checkTrackers(manga: Manga) = getTrack.awaitAllByMangaId(manga.id).isNotEmpty()
 
+    fun getSyncManga(): Manga? = manga
+    fun getSyncHasTrackers(): Boolean = hasTrackers
+
     init {
         var secondRun = false
         // To save state
@@ -200,6 +204,7 @@ class ReaderViewModel(
                 downloadManager.addDownloadsToStartOfQueue(listOf(it))
             }
         }
+        AndroidSyncManager.triggerSync()
     }
 
     /**
@@ -236,6 +241,7 @@ class ReaderViewModel(
                     val context = Injekt.get<Application>()
                     loader = ChapterLoader(context, downloadManager, downloadProvider, manga, source)
 
+                    AndroidSyncManager.applyPendingForManga(manga)
                     chapterList = getChapterList()
                     loadChapter(loader!!, chapterList!!.first { chapterId == it.chapter.id })
                     Result.success(true)
@@ -455,6 +461,11 @@ class ReaderViewModel(
                     pagesLeft = if (chapter.read) 0 else chapter.pages_left.toLong()
                 )
             )
+            AndroidSyncManager.recordChapterUpdates(
+                manga = manga,
+                chapters = listOf(chapter),
+                resetPositionIfUnread = !chapter.read,
+            )
         }
     }
     fun toggleBookmark(chapter: Chapter) {
@@ -468,6 +479,10 @@ class ReaderViewModel(
                     lastPageRead = chapter.last_page_read.toLong(),
                     pagesLeft = chapter.pages_left.toLong(),
                 )
+            )
+            AndroidSyncManager.recordChapterUpdates(
+                manga = manga,
+                chapters = listOf(chapter),
             )
         }
     }
@@ -647,6 +662,13 @@ class ReaderViewModel(
                     lastPageRead = readerChapter.chapter.last_page_read.toLong(),
                     pagesLeft = readerChapter.chapter.pages_left.toLong(),
                 )
+            )
+            AndroidSyncManager.recordChapterProgress(
+                manga = manga,
+                chapter = readerChapter.chapter,
+                pageNumber = readerChapter.chapter.last_page_read,
+                offsetFraction = if (readerChapter.chapter.read) 0f else null,
+                hasTrackers = hasTrackers,
             )
         }
     }

@@ -23,7 +23,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import uy.kohesive.injekt.injectLazy
+import yokai.sync.android.AndroidSyncManager
 
 /**
  * Implementation of a [BaseViewer] to display pages with a [RecyclerView].
@@ -64,6 +66,9 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
      */
     private var currentPage: Any? = null
 
+    private var pendingRestorePage: ReaderPage? = null
+    private var pendingRestoreFraction: Float = 0f
+
     /**
      * Configuration used by this viewer, like allow taps, or crop image borders.
      */
@@ -78,6 +83,15 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
         recycler.adapter = adapter
         recycler.addOnScrollListener(
             object : RecyclerView.OnScrollListener() {
+                override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                    if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                        pendingRestorePage = null
+                        pendingRestoreFraction = 0f
+                    } else if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                        saveCurrentWebtoonScrollPosition()
+                    }
+                }
+
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                     onScrolled()
 
@@ -184,8 +198,55 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
      * Destroys this viewer. Called when leaving the reader or swapping viewers.
      */
     override fun destroy() {
+        saveCurrentWebtoonScrollPosition()
         super.destroy()
         scope.cancel()
+    }
+
+    fun onPageImageLoaded(loadedPage: ReaderPage) {
+        if (loadedPage != pendingRestorePage || pendingRestoreFraction <= 0f) return
+        val adapterPos = adapter.items.indexOf(loadedPage)
+        if (adapterPos == -1) return
+        val view = layoutManager.findViewByPosition(adapterPos) ?: return
+        view.post {
+            if (loadedPage != pendingRestorePage || pendingRestoreFraction <= 0f) return@post
+            val currentPos = adapter.items.indexOf(loadedPage)
+            val measuredView = layoutManager.findViewByPosition(currentPos) ?: return@post
+            if (measuredView.height > 0) {
+                val offsetPx = (pendingRestoreFraction * measuredView.height)
+                    .toInt()
+                    .coerceIn(0, (measuredView.height - 1).coerceAtLeast(0))
+                layoutManager.scrollToPositionWithOffset(currentPos, -offsetPx)
+                pendingRestorePage = null
+                pendingRestoreFraction = 0f
+            }
+        }
+    }
+
+    private fun saveCurrentWebtoonScrollPosition() {
+        if (pendingRestorePage != null && pendingRestoreFraction > 0f) return
+        val firstPos = layoutManager.findFirstVisibleItemPosition()
+        if (firstPos == RecyclerView.NO_POSITION) return
+        val topPage = adapter.items.getOrNull(firstPos) as? ReaderPage ?: return
+        val topView = layoutManager.findViewByPosition(firstPos) ?: return
+        if (topView.height <= 0) return
+
+        val scrolledPastPx = (-topView.top).coerceAtLeast(0)
+        val fraction = (scrolledPastPx.toFloat() / topView.height.toFloat()).coerceIn(0f, 1f)
+        val atBottom = !recycler.canScrollVertically(1)
+        val totalPages = topPage.chapter.pages?.size ?: 0
+        val targetPage = if (atBottom && totalPages > 0) totalPages - 1 else topPage.index
+        val targetFraction = if (atBottom) 1f else fraction
+
+        AndroidSyncManager.recordWebtoonScrollPosition(
+            manga = activity.viewModel.getSyncManga(),
+            chapter = topPage.chapter.chapter,
+            pageNumber = targetPage,
+            offsetFraction = targetFraction,
+            totalPages = totalPages,
+            hasTrackers = activity.viewModel.getSyncHasTrackers(),
+            updateDbLastPage = !atBottom,
+        )
     }
 
     /**
@@ -234,8 +295,23 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
         if (recycler.isGone) {
             Logger.d { "Recycler first layout" }
             val pages = chapters.currChapter.pages ?: return
-            moveToPage(pages[min(chapters.currChapter.requestedPage, pages.lastIndex)])
+            val requestedPage = min(chapters.currChapter.requestedPage, pages.lastIndex)
+            val targetPage = pages[requestedPage]
+            moveToPage(targetPage)
             recycler.isVisible = true
+
+            scope.launch {
+                val resolved = AndroidSyncManager.resolveWebtoonPosition(
+                    manga = activity.viewModel.getSyncManga(),
+                    chapter = chapters.currChapter.chapter,
+                    savedLastPage = requestedPage,
+                )
+                if (resolved.pageNumber == requestedPage && resolved.offsetFraction > 0f) {
+                    pendingRestorePage = targetPage
+                    pendingRestoreFraction = resolved.offsetFraction
+                    onPageImageLoaded(targetPage)
+                }
+            }
         }
     }
 
