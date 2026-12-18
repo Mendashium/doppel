@@ -1,10 +1,18 @@
 import { authenticateRequest } from "./auth";
 import { applyProgressChange } from "./conflict";
+import {
+  applyCategoryChange,
+  applyLibraryChange,
+  mapCategoryRowToRecord,
+  mapLibraryRowToRecord,
+} from "./libraryConflict";
 import type {
   Env,
   PullResponseBody,
   PushRequestBody,
   PushResponseBody,
+  StoredCategoryRow,
+  StoredLibraryRow,
   StoredProgressRow,
 } from "./types";
 
@@ -54,27 +62,90 @@ export default {
       const requestedLimit = Number(url.searchParams.get("limit") ?? `${MAX_PULL_LIMIT}`) || MAX_PULL_LIMIT;
       const limit = Math.min(Math.max(1, requestedLimit), MAX_PULL_LIMIT);
 
-      const query = await env.DB.prepare(
-        `SELECT source_id, manga_url, chapter_url, read, bookmark, page_number, offset_fraction,
-                revision, seq, edited_at, updated_by
-         FROM chapter_progress
-         WHERE seq > ?
-         ORDER BY seq ASC
-         LIMIT ?`,
-      )
-        .bind(afterSeq, limit + 1)
-        .all<StoredProgressRow>();
+      // Query all three streams with shared monotonic seq and merge-sort globally
+      // so pagination never skips records across streams.
+      const [progressQuery, libraryQuery, categoryQuery] = await Promise.all([
+        env.DB.prepare(
+          `SELECT source_id, manga_url, chapter_url, read, bookmark, page_number, offset_fraction,
+                  revision, seq, edited_at, updated_by
+           FROM chapter_progress
+           WHERE seq > ?
+           ORDER BY seq ASC
+           LIMIT ?`,
+        )
+          .bind(afterSeq, limit + 1)
+          .all<StoredProgressRow>(),
+        env.DB.prepare(
+          `SELECT * FROM library_entries WHERE seq > ? ORDER BY seq ASC LIMIT ?`,
+        )
+          .bind(afterSeq, limit + 1)
+          .all<StoredLibraryRow>(),
+        env.DB.prepare(
+          `SELECT * FROM sync_categories WHERE seq > ? ORDER BY seq ASC LIMIT ?`,
+        )
+          .bind(afterSeq, limit + 1)
+          .all<StoredCategoryRow>(),
+      ]);
 
-      const allRows = query.results ?? [];
-      const hasMore = allRows.length > limit;
-      const pageRows = hasMore ? allRows.slice(0, limit) : allRows;
-      const latestSeq = pageRows.length > 0 ? pageRows[pageRows.length - 1].seq : afterSeq;
+      type TaggedEvent =
+        | { kind: "progress"; seq: number; value: ReturnType<typeof mapStoredRow> }
+        | {
+            kind: "library";
+            seq: number;
+            value: ReturnType<typeof mapLibraryRowToRecord> & { sourceId: number; mangaUrl: string };
+          }
+        | {
+            kind: "category";
+            seq: number;
+            value: ReturnType<typeof mapCategoryRowToRecord> & { syncId: string };
+          };
+
+      const combined: TaggedEvent[] = [
+        ...(progressQuery.results ?? []).map((row) => ({
+          kind: "progress" as const,
+          seq: row.seq,
+          value: mapStoredRow(row),
+        })),
+        ...(libraryQuery.results ?? []).map((row) => ({
+          kind: "library" as const,
+          seq: row.seq,
+          value: {
+            sourceId: row.source_id,
+            mangaUrl: row.manga_url,
+            ...mapLibraryRowToRecord(row),
+          },
+        })),
+        ...(categoryQuery.results ?? []).map((row) => ({
+          kind: "category" as const,
+          seq: row.seq,
+          value: {
+            syncId: row.sync_id,
+            ...mapCategoryRowToRecord(row),
+          },
+        })),
+      ].sort((a, b) => a.seq - b.seq);
+
+      const hasMore = combined.length > limit;
+      const pageItems = hasMore ? combined.slice(0, limit) : combined;
+      const latestSeq = pageItems.length > 0 ? pageItems[pageItems.length - 1].seq : afterSeq;
+
+      const changes: PullResponseBody["changes"] = [];
+      const libraryChanges: PullResponseBody["libraryChanges"] = [];
+      const categoryChanges: PullResponseBody["categoryChanges"] = [];
+
+      for (const item of pageItems) {
+        if (item.kind === "progress") changes.push(item.value);
+        else if (item.kind === "library") libraryChanges.push(item.value);
+        else categoryChanges.push(item.value);
+      }
 
       const body: PullResponseBody = {
         serverNow,
         latestSeq,
         hasMore,
-        changes: pageRows.map(mapStoredRow),
+        changes,
+        libraryChanges,
+        categoryChanges,
       };
       return jsonResponse(body);
     }
@@ -87,26 +158,51 @@ export default {
         return jsonResponse({ error: "Invalid JSON payload" }, 400);
       }
 
-      if (!Array.isArray(body?.changes) || typeof body.clientNow !== "number") {
-        return jsonResponse({ error: "Expected clientNow (number) and changes (array)" }, 400);
-      }
-      if (body.changes.length > MAX_PUSH_BATCH) {
+      const progressChanges = body?.changes ?? [];
+      const libraryChanges = body?.libraryChanges ?? [];
+      const categoryChanges = body?.categoryChanges ?? [];
+
+      if (
+        typeof body?.clientNow !== "number" ||
+        !Array.isArray(progressChanges) ||
+        !Array.isArray(libraryChanges) ||
+        !Array.isArray(categoryChanges)
+      ) {
         return jsonResponse(
-          { error: `Batch exceeds MAX_PUSH_BATCH (${MAX_PUSH_BATCH})` },
+          { error: "Expected clientNow and valid changes/libraryChanges/categoryChanges arrays" },
           400,
         );
       }
 
-      const results = [];
-      for (const change of body.changes) {
-        results.push(
-          await applyProgressChange(env, device, change, body.clientNow, serverNow),
+      const totalBatch = progressChanges.length + libraryChanges.length + categoryChanges.length;
+      if (totalBatch > MAX_PUSH_BATCH) {
+        return jsonResponse(
+          { error: `Combined batch (${totalBatch}) exceeds MAX_PUSH_BATCH (${MAX_PUSH_BATCH})` },
+          400,
         );
+      }
+
+      // Apply categories first, then library entries, then chapter progress.
+      const categoryResults = [];
+      for (const cat of categoryChanges) {
+        categoryResults.push(await applyCategoryChange(env, device, cat, body.clientNow, serverNow));
+      }
+
+      const libraryResults = [];
+      for (const lib of libraryChanges) {
+        libraryResults.push(await applyLibraryChange(env, device, lib, body.clientNow, serverNow));
+      }
+
+      const results = [];
+      for (const change of progressChanges) {
+        results.push(await applyProgressChange(env, device, change, body.clientNow, serverNow));
       }
 
       const responseBody: PushResponseBody = {
         serverNow,
         results,
+        libraryResults,
+        categoryResults,
       };
       return jsonResponse(responseBody);
     }

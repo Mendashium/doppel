@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 execute yokai-sync-db --local --file=./schema.sql",
-    "db:migrate:remote": "wrangler d1 execute yokai-sync-db --remote --file=./schema.sql"
+    "db:migrate:remote": "wrangler d1 execute yokai-sync-db --remote --file=./schema.sql",
+    "db:migrate:library:remote": "wrangler d1 execute yokai-sync-db --remote --file=./migrations/0002_library_sync.sql"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260401.0",

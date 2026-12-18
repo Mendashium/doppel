@@ -23,7 +23,110 @@ export interface ProgressChangeInput {
 
 export interface PushRequestBody {
   clientNow: number;
-  changes: ProgressChangeInput[];
+  changes?: ProgressChangeInput[];
+  libraryChanges?: LibraryChangeInput[];
+  categoryChanges?: CategoryChangeInput[];
+}
+
+export interface LibraryChangeInput {
+  sourceId: number;
+  mangaUrl: string;
+  inLibrary: boolean;
+  dateAdded: number;
+  title: string;
+  author?: string | null;
+  artist?: string | null;
+  description?: string | null;
+  genres?: string | null;
+  status: number;
+  thumbnailUrl?: string | null;
+  categoryIds: string[];
+  baseRevision: number;
+  editedAt: number;
+  isFirstSync?: boolean;
+}
+
+export interface StoredLibraryRow {
+  source_id: number;
+  manga_url: string;
+  in_library: number;
+  date_added: number;
+  title: string;
+  author: string | null;
+  artist: string | null;
+  description: string | null;
+  genres: string | null;
+  status: number;
+  thumbnail_url: string | null;
+  category_ids_json: string;
+  revision: number;
+  seq: number;
+  edited_at: number;
+  updated_by: string;
+}
+
+export interface LibraryRecordDto {
+  inLibrary: boolean;
+  dateAdded: number;
+  title: string;
+  author: string | null;
+  artist: string | null;
+  description: string | null;
+  genres: string | null;
+  status: number;
+  thumbnailUrl: string | null;
+  categoryIds: string[];
+  revision: number;
+  seq: number;
+  editedAt: number;
+  updatedBy: string;
+}
+
+export interface LibraryChangeResult {
+  sourceId: number;
+  mangaUrl: string;
+  status: "accepted" | "conflict_client_won" | "conflict_server_won" | "ignored_empty";
+  record: LibraryRecordDto;
+}
+
+export interface CategoryChangeInput {
+  syncId: string;
+  name: string;
+  sortOrder: number;
+  flags: number;
+  deleted: boolean;
+  baseRevision: number;
+  editedAt: number;
+  isFirstSync?: boolean;
+}
+
+export interface StoredCategoryRow {
+  sync_id: string;
+  name: string;
+  sort_order: number;
+  flags: number;
+  deleted: number;
+  revision: number;
+  seq: number;
+  edited_at: number;
+  updated_by: string;
+}
+
+export interface CategoryRecordDto {
+  name: string;
+  sortOrder: number;
+  flags: number;
+  deleted: boolean;
+  revision: number;
+  seq: number;
+  editedAt: number;
+  updatedBy: string;
+}
+
+export interface CategoryChangeResult {
+  syncId: string;
+  status: "accepted" | "conflict_client_won" | "conflict_server_won" | "ignored_empty";
+  record: CategoryRecordDto;
 }
 
 export interface StoredProgressRow {
@@ -60,6 +163,8 @@ export interface ProgressChangeResult {
 export interface PushResponseBody {
   serverNow: number;
   results: ProgressChangeResult[];
+  libraryResults: LibraryChangeResult[];
+  categoryResults: CategoryChangeResult[];
 }
 
 export interface PullResponseBody {
@@ -79,4 +184,15 @@ export interface PullResponseBody {
     editedAt: number;
     updatedBy: string;
   }>;
+  libraryChanges: Array<
+    LibraryRecordDto & {
+      sourceId: number;
+      mangaUrl: string;
+    }
+  >;
+  categoryChanges: Array<
+    CategoryRecordDto & {
+      syncId: string;
+    }
+  >;
 }

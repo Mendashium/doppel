@@ -55,7 +55,7 @@ export function isEmptyProgress(change: ProgressChangeInput): boolean {
   );
 }
 
-async function allocateNextSeq(env: Env): Promise<number> {
+export async function allocateNextSeq(env: Env): Promise<number> {
   const row = await env.DB.prepare(
     "UPDATE sync_meta SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq",
   ).first<{ last_seq: number }>();
