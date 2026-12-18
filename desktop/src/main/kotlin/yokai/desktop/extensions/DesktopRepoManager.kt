@@ -48,6 +48,7 @@ data class RemoteExtensionItem(
     val repoUrl: String,
     val repoName: String,
     val repoSigningKeyFingerprint: String,
+    val isNsfw: Boolean = false,
 )
 
 enum class ExtensionInstallState {
@@ -71,6 +72,7 @@ data class ExtensionDisplayItem(
     val iconUrl: String?,
     val state: ExtensionInstallState,
     val sources: List<Source>,
+    val isNsfw: Boolean = false,
 )
 
 sealed interface InstallResult {
@@ -252,6 +254,7 @@ class DesktopRepoManager(
                     repoUrl = repo.base_url,
                     repoName = repo.name,
                     repoSigningKeyFingerprint = repoFp.lowercase(),
+                    isNsfw = ext.contentWarning == KeiyoushiIndexDto.ContentWarning.NSFW,
                 )
             }
         }
@@ -380,6 +383,7 @@ class DesktopRepoManager(
                 iconUrl = remote?.iconUrl,
                 state = state,
                 sources = loaded?.sources.orEmpty(),
+                isNsfw = remote?.isNsfw ?: false,
             )
         }.sortedWith(
             compareBy<ExtensionDisplayItem> {

@@ -89,6 +89,8 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.online.HttpSource
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -146,6 +148,7 @@ fun ReaderScreen(
     var currentChapter by remember(chapterId) { mutableStateOf<Chapter?>(null) }
     var isBookmarked by remember(chapterId) { mutableStateOf(false) }
     var pages by remember(chapterId) { mutableStateOf<List<Page>>(emptyList()) }
+    var localDownloadedFiles by remember(chapterId) { mutableStateOf<List<Path>>(emptyList()) }
     var currentPageIndex by remember(chapterId) { mutableIntStateOf(initialPage.coerceAtLeast(0)) }
     var activeOffsetFraction by remember(chapterId) { mutableFloatStateOf(0f) }
     var isLoadingPages by remember(chapterId) { mutableStateOf(true) }
@@ -217,8 +220,21 @@ fun ReaderScreen(
         latestState.chapter = loadedChapter
         latestState.bookmark = loadedChapter?.bookmark == true
 
+        val localFiles = if (loadedManga != null && loadedChapter != null) {
+            withContext(Dispatchers.IO) {
+                container.downloadManager.getDownloadedPageFiles(
+                    loadedManga.source,
+                    loadedManga.url,
+                    loadedChapter.url,
+                )
+            }
+        } else {
+            emptyList()
+        }
+        localDownloadedFiles = localFiles
+
         val source = loadedManga?.let { container.repoManager.sourceById(it.source) }
-        if (loadedManga == null || loadedChapter == null || source == null) {
+        if (loadedManga == null || loadedChapter == null || (localFiles.isEmpty() && source == null)) {
             pageError = "Source or chapter is unavailable."
             isLoadingPages = false
             return@LaunchedEffect
@@ -231,15 +247,19 @@ fun ReaderScreen(
         )
 
         runCatching {
-            withContext(Dispatchers.IO) {
-                val sChapter = SChapter.create().apply {
-                    url = loadedChapter.url
-                    name = loadedChapter.name
-                    scanlator = loadedChapter.scanlator
-                    chapter_number = loadedChapter.chapter_number.toFloat()
-                    date_upload = loadedChapter.date_upload
+            if (localFiles.isNotEmpty()) {
+                List(localFiles.size) { idx -> Page(idx) }
+            } else {
+                withContext(Dispatchers.IO) {
+                    val sChapter = SChapter.create().apply {
+                        url = loadedChapter.url
+                        name = loadedChapter.name
+                        scanlator = loadedChapter.scanlator
+                        chapter_number = loadedChapter.chapter_number.toFloat()
+                        date_upload = loadedChapter.date_upload
+                    }
+                    source!!.getPageList(sChapter)
                 }
-                source.getPageList(sChapter)
             }
         }.onSuccess { list ->
             pages = list
@@ -425,9 +445,10 @@ fun ReaderScreen(
     }
 
     // Sliding-window lazy loader & memory eviction (preserving aspectRatios across evictions).
-    LaunchedEffect(chapterId, readerMode, currentPageIndex, visibleRange, pendingRestore, pages) {
-        val currentSource = manga?.let { container.repoManager.sourceById(it.source) } ?: return@LaunchedEffect
+    LaunchedEffect(chapterId, readerMode, currentPageIndex, visibleRange, pendingRestore, pages, localDownloadedFiles) {
+        val currentSource = manga?.let { container.repoManager.sourceById(it.source) }
         if (pages.isEmpty()) return@LaunchedEffect
+        if (localDownloadedFiles.isEmpty() && currentSource == null) return@LaunchedEffect
 
         val activeWindow = when {
             pendingRestore != null -> DesktopReaderMath.computePrefetchWindow(
@@ -482,17 +503,23 @@ fun ReaderScreen(
             scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        val page = pages[idx]
-                        if (currentSource is HttpSource) {
-                            if (page.imageUrl.isNullOrBlank()) {
-                                page.imageUrl = currentSource.getImageUrl(page)
-                            }
-                            currentSource.getImage(page).use { resp ->
-                                val bytes = resp.body.bytes()
-                                SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
-                            }
+                        val offlineFile = localDownloadedFiles.getOrNull(idx)
+                        if (offlineFile != null) {
+                            val bytes = Files.readAllBytes(offlineFile)
+                            SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
                         } else {
-                            error("Unsupported non-HTTP source: ${currentSource::class.java.name}")
+                            val page = pages[idx]
+                            if (currentSource is HttpSource) {
+                                if (page.imageUrl.isNullOrBlank()) {
+                                    page.imageUrl = currentSource.getImageUrl(page)
+                                }
+                                currentSource.getImage(page).use { resp ->
+                                    val bytes = resp.body.bytes()
+                                    SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+                                }
+                            } else {
+                                error("Unsupported non-HTTP source: ${currentSource?.javaClass?.name}")
+                            }
                         }
                     }
                 }.onSuccess { bmp ->
@@ -512,6 +539,14 @@ fun ReaderScreen(
         onDispose {
             if (pendingRestore == null && latestState.pages.isNotEmpty()) {
                 persistProgressSnapshot()
+                val m = latestState.manga
+                val c = latestState.chapter
+                val finishedChapter = latestState.isAtEnd || latestState.pageIndex >= latestState.pages.lastIndex
+                if (m != null && c != null && finishedChapter && container.appPreferences.removeAfterRead.get()) {
+                    container.appScope.launch {
+                        container.downloadManager.deleteChapterDownload(m.source, m.url, c.url)
+                    }
+                }
             }
             container.triggerSyncAsync()
         }

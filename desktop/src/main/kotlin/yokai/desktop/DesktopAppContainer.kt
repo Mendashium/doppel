@@ -35,6 +35,7 @@ import yokai.desktop.data.DesktopLocalSyncBridge
 import yokai.desktop.data.DesktopRepository
 import yokai.desktop.db.Category
 import yokai.desktop.db.Manga
+import yokai.desktop.downloads.DesktopDownloadManager
 import yokai.desktop.extensions.DesktopRepoManager
 import yokai.sync.ChapterPositionStore
 import yokai.sync.OkHttpSyncTransport
@@ -49,6 +50,8 @@ sealed interface DesktopRoute {
     data object Library : DesktopRoute
     data object Sources : DesktopRoute
     data object Extensions : DesktopRoute
+    data object Downloads : DesktopRoute
+    data object Settings : DesktopRoute
     data class BrowseSource(val sourceId: Long, val initialQuery: String = "") : DesktopRoute
     data class MangaDetail(val mangaId: Long) : DesktopRoute
     data class Reader(val mangaId: Long, val chapterId: Long, val initialPage: Int = 0) : DesktopRoute
@@ -65,6 +68,7 @@ class DesktopAppContainer : AutoCloseable {
     private val koinApp: KoinApplication
     val context: Context
     val preferenceStore: PreferenceStore
+    val appPreferences: DesktopAppPreferences
     val readerPreferences: DesktopReaderPreferences
     val network: NetworkHelper
     val repository: DesktopRepository
@@ -73,6 +77,7 @@ class DesktopAppContainer : AutoCloseable {
     val syncEngine: SyncEngine
     val loader: DesktopExtensionLoader
     val repoManager: DesktopRepoManager
+    val downloadManager: DesktopDownloadManager
     val imageLoader: ImageLoader
 
     init {
@@ -109,6 +114,7 @@ class DesktopAppContainer : AutoCloseable {
         val koin = koinApp.koin
         context = koin.get()
         preferenceStore = koin.get()
+        appPreferences = DesktopAppPreferences(preferenceStore)
         readerPreferences = DesktopReaderPreferences(preferenceStore)
         network = koin.get()
         val json: Json = koin.get()
@@ -128,6 +134,7 @@ class DesktopAppContainer : AutoCloseable {
         )
         loader = DesktopExtensionLoader(androidFiles, network)
         repoManager = DesktopRepoManager(network, protoBuf, json, loader, repository)
+        downloadManager = DesktopDownloadManager(paths.downloadsDir, appPreferences, repoManager, appScope)
 
         imageLoader = ImageLoader.Builder(PlatformContext.INSTANCE)
             .components {
@@ -149,6 +156,9 @@ class DesktopAppContainer : AutoCloseable {
             repoManager.initializeFromDisk()
             if (repository.getRepos().isNotEmpty()) {
                 runCatching { repoManager.refreshAllRepos() }
+            }
+            if (appPreferences.updateLibraryOnStartup.get()) {
+                runCatching { refreshLibraryFromSources() }
             }
         }
         appScope.launch {
@@ -172,6 +182,42 @@ class DesktopAppContainer : AutoCloseable {
     fun updateSyncConfig(config: SyncConfig) {
         syncConfigStore.save(config)
         triggerSyncAsync()
+    }
+
+    suspend fun clearImageCache() {
+        runCatching { imageLoader.memoryCache?.clear() }
+        runCatching { imageLoader.diskCache?.clear() }
+    }
+
+    fun clearCookies() {
+        runCatching { network.cookieJar.removeAll() }
+    }
+
+    suspend fun refreshLibraryFromSources(): Int {
+        val favorites = repository.snapshotLibraryEntriesForSync()
+        var updatedCount = 0
+        for (fav in favorites) {
+            val source = repoManager.sourceById(fav.sourceId) ?: continue
+            runCatching {
+                val sManga = eu.kanade.tachiyomi.source.model.SManga.create().apply {
+                    url = fav.mangaUrl
+                    title = fav.title
+                    thumbnail_url = fav.thumbnailUrl
+                    initialized = true
+                }
+                val update = source.getMangaUpdate(
+                    manga = sManga,
+                    chapters = emptyList(),
+                    fetchDetails = true,
+                    fetchChapters = true,
+                )
+                val updatedManga = repository.getOrCreateManga(fav.sourceId, update.manga.apply { url = fav.mangaUrl }, true)
+                repository.syncChapters(updatedManga, update.chapters)
+                syncEngine.applyPendingForManga(updatedManga.source, updatedManga.url)
+                updatedCount++
+            }
+        }
+        return updatedCount
     }
 
     private suspend fun enqueueLibrarySnapshotForManga(manga: Manga, categoryIds: List<Long>) {

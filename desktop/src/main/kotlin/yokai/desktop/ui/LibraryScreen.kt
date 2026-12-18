@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import yokai.desktop.DesktopAppContainer
+import yokai.desktop.DesktopLibrarySort
 import yokai.desktop.db.Category
 
 private const val FILTER_ALL = -1L
@@ -70,8 +71,25 @@ fun LibraryScreen(
     val stats by container.repository.observeLibraryStats().collectAsState(initial = emptyList())
     val categories by container.repository.observeCategories().collectAsState(initial = emptyList())
     val mangaCategories by container.repository.observeAllMangaCategories().collectAsState(initial = emptyList())
+    val downloadedKeys by container.downloadManager.downloadedKeys.collectAsState()
+
+    val librarySort by container.appPreferences.librarySort.changes()
+        .collectAsState(container.appPreferences.librarySort.get())
+    val sortAsc by container.appPreferences.librarySortAscending.changes()
+        .collectAsState(container.appPreferences.librarySortAscending.get())
+    val downloadedOnly by container.appPreferences.downloadedOnly.changes()
+        .collectAsState(container.appPreferences.downloadedOnly.get())
+    val showUnreadBadge by container.appPreferences.showUnreadBadge.changes()
+        .collectAsState(container.appPreferences.showUnreadBadge.get())
+    val showDownloadedBadge by container.appPreferences.showDownloadedBadge.changes()
+        .collectAsState(container.appPreferences.showDownloadedBadge.get())
+    val compactCards by container.appPreferences.compactLibraryCards.changes()
+        .collectAsState(container.appPreferences.compactLibraryCards.get())
 
     val statsMap = remember(stats) { stats.associateBy { it.manga_id } }
+    val downloadedCountByManga = remember(downloadedKeys) {
+        downloadedKeys.groupingBy { it.sourceId to it.mangaUrl }.eachCount()
+    }
     val mangaCategoryIdsMap = remember(mangaCategories) {
         mangaCategories.groupBy(keySelector = { it.manga_id }, valueTransform = { it.category_id })
             .mapValues { (_, ids) -> ids.toSet() }
@@ -81,13 +99,24 @@ fun LibraryScreen(
     var selectedCategoryFilter by remember { mutableStateOf(FILTER_ALL) }
     var showManageCategories by remember { mutableStateOf(false) }
 
-    val filtered = remember(libraryMangas, filterQuery, selectedCategoryFilter, mangaCategoryIdsMap, categories) {
+    val filtered = remember(
+        libraryMangas,
+        filterQuery,
+        selectedCategoryFilter,
+        mangaCategoryIdsMap,
+        categories,
+        downloadedOnly,
+        downloadedCountByManga,
+        librarySort,
+        sortAsc,
+        statsMap,
+    ) {
         val activeFilter = if (selectedCategoryFilter > 0L && categories.none { it._id == selectedCategoryFilter }) {
             FILTER_ALL
         } else {
             selectedCategoryFilter
         }
-        libraryMangas.filter { manga ->
+        val matching = libraryMangas.filter { manga ->
             val matchesQuery = filterQuery.isBlank() || manga.title.contains(filterQuery, ignoreCase = true)
             val assignedCats = mangaCategoryIdsMap[manga._id].orEmpty()
             val matchesCat = when (activeFilter) {
@@ -95,8 +124,19 @@ fun LibraryScreen(
                 FILTER_UNCATEGORIZED -> assignedCats.isEmpty()
                 else -> activeFilter in assignedCats
             }
-            matchesQuery && matchesCat
+            val dlCount = downloadedCountByManga[manga.source to manga.url] ?: 0
+            val matchesDownloaded = !downloadedOnly || dlCount > 0
+            matchesQuery && matchesCat && matchesDownloaded
         }
+        val baseComparator = when (librarySort) {
+            DesktopLibrarySort.TITLE -> compareBy<yokai.desktop.db.Manga> { it.title.lowercase() }
+            DesktopLibrarySort.UNREAD_COUNT -> compareBy<yokai.desktop.db.Manga> {
+                statsMap[it._id]?.unread_count ?: 0L
+            }.thenBy { it.title.lowercase() }
+            DesktopLibrarySort.DATE_ADDED -> compareBy<yokai.desktop.db.Manga> { it.date_added }
+                .thenBy { it.title.lowercase() }
+        }
+        matching.sortedWith(if (sortAsc) baseComparator else baseComparator.reversed())
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -133,32 +173,41 @@ fun LibraryScreen(
             }
         }
 
-        if (categories.isNotEmpty()) {
+        if (categories.isNotEmpty() || downloadedCountByManga.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item(key = FILTER_ALL) {
+                item(key = "downloaded_only") {
                     FilterChip(
-                        selected = selectedCategoryFilter == FILTER_ALL,
-                        onClick = { selectedCategoryFilter = FILTER_ALL },
-                        label = { Text("All (${libraryMangas.size})") },
+                        selected = downloadedOnly,
+                        onClick = { container.appPreferences.downloadedOnly.set(!downloadedOnly) },
+                        label = { Text("Downloaded only") },
                     )
                 }
-                items(categories, key = { it._id }) { category ->
-                    val count = libraryMangas.count { category._id in mangaCategoryIdsMap[it._id].orEmpty() }
-                    FilterChip(
-                        selected = selectedCategoryFilter == category._id,
-                        onClick = { selectedCategoryFilter = category._id },
-                        label = { Text("${category.name} ($count)") },
-                    )
-                }
-                item(key = FILTER_UNCATEGORIZED) {
-                    val uncategorizedCount = libraryMangas.count { mangaCategoryIdsMap[it._id].isNullOrEmpty() }
-                    if (uncategorizedCount > 0) {
+                if (categories.isNotEmpty()) {
+                    item(key = FILTER_ALL) {
                         FilterChip(
-                            selected = selectedCategoryFilter == FILTER_UNCATEGORIZED,
-                            onClick = { selectedCategoryFilter = FILTER_UNCATEGORIZED },
-                            label = { Text("Uncategorized ($uncategorizedCount)") },
+                            selected = selectedCategoryFilter == FILTER_ALL,
+                            onClick = { selectedCategoryFilter = FILTER_ALL },
+                            label = { Text("All (${libraryMangas.size})") },
                         )
+                    }
+                    items(categories, key = { it._id }) { category ->
+                        val count = libraryMangas.count { category._id in mangaCategoryIdsMap[it._id].orEmpty() }
+                        FilterChip(
+                            selected = selectedCategoryFilter == category._id,
+                            onClick = { selectedCategoryFilter = category._id },
+                            label = { Text("${category.name} ($count)") },
+                        )
+                    }
+                    item(key = FILTER_UNCATEGORIZED) {
+                        val uncategorizedCount = libraryMangas.count { mangaCategoryIdsMap[it._id].isNullOrEmpty() }
+                        if (uncategorizedCount > 0) {
+                            FilterChip(
+                                selected = selectedCategoryFilter == FILTER_UNCATEGORIZED,
+                                onClick = { selectedCategoryFilter = FILTER_UNCATEGORIZED },
+                                label = { Text("Uncategorized ($uncategorizedCount)") },
+                            )
+                        }
                     }
                 }
             }
@@ -193,7 +242,7 @@ fun LibraryScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 155.dp),
+                columns = GridCells.Adaptive(minSize = if (compactCards) 128.dp else 155.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -202,6 +251,7 @@ fun LibraryScreen(
                 items(filtered, key = { it._id }) { manga ->
                     val mangaStats = statsMap[manga._id]
                     val unreadCount = mangaStats?.unread_count ?: 0L
+                    val dlCount = downloadedCountByManga[manga.source to manga.url] ?: 0
                     val sourceName = container.repoManager.sourceById(manga.source)?.name ?: "Source #${manga.source}"
                     Card(
                         modifier = Modifier
@@ -221,7 +271,14 @@ fun LibraryScreen(
                                         .aspectRatio(0.7f)
                                         .clip(RoundedCornerShape(8.dp)),
                                 )
-                                if (unreadCount > 0) {
+                                if (showDownloadedBadge && dlCount > 0) {
+                                    Badge(
+                                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                                    ) {
+                                        Text("${dlCount} DL")
+                                    }
+                                }
+                                if (showUnreadBadge && unreadCount > 0) {
                                     Badge(
                                         modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
                                     ) {

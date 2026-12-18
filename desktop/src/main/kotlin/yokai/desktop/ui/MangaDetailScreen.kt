@@ -23,6 +23,9 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -63,6 +66,8 @@ import yokai.desktop.DesktopAppContainer
 import yokai.desktop.db.Category
 import yokai.desktop.db.Chapter
 import yokai.desktop.db.Manga
+import yokai.desktop.downloads.ChapterDownloadKey
+import yokai.desktop.downloads.DownloadTaskStatus
 import yokai.sync.ChapterPositionStore
 
 @Composable
@@ -77,6 +82,9 @@ fun MangaDetailScreen(
     val chapters by container.repository.observeChapters(mangaId).collectAsState(initial = emptyList())
     val allCategories by container.repository.observeCategories().collectAsState(initial = emptyList())
     val allMangaCategories by container.repository.observeAllMangaCategories().collectAsState(initial = emptyList())
+    val downloadedKeys by container.downloadManager.downloadedKeys.collectAsState()
+    val downloadQueue by container.downloadManager.queueState.collectAsState()
+    val downloadQueueMap = remember(downloadQueue) { downloadQueue.associateBy { it.key } }
     val assignedCategoryIds = remember(allMangaCategories, mangaId) {
         allMangaCategories.filter { it.manga_id == mangaId }.map { it.category_id }.toSet()
     }
@@ -165,6 +173,19 @@ fun MangaDetailScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            OutlinedButton(
+                enabled = chapters.any { !it.read },
+                onClick = {
+                    scope.launch {
+                        val unread = chapters.filter { !it.read }.reversed()
+                        container.downloadManager.enqueueChapters(currentManga, unread)
+                    }
+                },
+            ) {
+                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Download Unread")
+            }
             OutlinedButton(
                 enabled = !isRefreshing,
                 onClick = { refreshFromSource(force = true) },
@@ -285,6 +306,9 @@ fun MangaDetailScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(chapters, key = { it._id }) { chapter ->
+                val dlKey = ChapterDownloadKey(currentManga.source, currentManga.url, chapter.url)
+                val isDownloaded = dlKey in downloadedKeys
+                val dlTask = downloadQueueMap[dlKey]
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -307,12 +331,51 @@ fun MangaDetailScreen(
                                 } else if (chapter.read) {
                                     add("Read")
                                 }
+                                when {
+                                    isDownloaded -> add("Downloaded")
+                                    dlTask?.status == DownloadTaskStatus.QUEUED -> add("Queued")
+                                    dlTask?.status == DownloadTaskStatus.DOWNLOADING -> add(
+                                        if (dlTask.totalPages > 0) {
+                                            "Downloading ${dlTask.downloadedPages}/${dlTask.totalPages}"
+                                        } else {
+                                            "Downloading..."
+                                        },
+                                    )
+                                    dlTask?.status == DownloadTaskStatus.FAILED -> add("Download failed")
+                                }
                             }.joinToString(" • ")
                             if (sub.isNotBlank()) {
                                 Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                         Row {
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        when {
+                                            isDownloaded -> container.downloadManager.deleteChapterDownload(
+                                                currentManga.source,
+                                                currentManga.url,
+                                                chapter.url,
+                                            )
+                                            dlTask?.status == DownloadTaskStatus.QUEUED ||
+                                                dlTask?.status == DownloadTaskStatus.DOWNLOADING ->
+                                                container.downloadManager.cancelTask(dlKey)
+                                            else -> container.downloadManager.enqueueChapter(currentManga, chapter)
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isDownloaded -> Icons.Outlined.DownloadDone
+                                        dlTask?.status == DownloadTaskStatus.QUEUED ||
+                                            dlTask?.status == DownloadTaskStatus.DOWNLOADING -> Icons.Outlined.Close
+                                        else -> Icons.Outlined.Download
+                                    },
+                                    contentDescription = if (isDownloaded) "Delete Download" else "Download Chapter",
+                                )
+                            }
                             IconButton(onClick = {
                                 scope.launch {
                                     val newBookmark = !chapter.bookmark
@@ -380,6 +443,13 @@ fun MangaDetailScreen(
                                         pageNumber = newLastPage,
                                         offsetFraction = newFraction,
                                     )
+                                    if (newRead && container.appPreferences.removeAfterMarkedAsRead.get()) {
+                                        container.downloadManager.deleteChapterDownload(
+                                            currentManga.source,
+                                            currentManga.url,
+                                            chapter.url,
+                                        )
+                                    }
                                     container.triggerSyncAsync()
                                 }
                             }) {

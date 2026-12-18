@@ -71,6 +71,8 @@ fun ExtensionsScreen(
     val installedRows by container.repository.observeInstalledExtensions().collectAsState(initial = emptyList())
     val remoteCatalog by container.repoManager.remoteCatalog.collectAsState()
     val loadedExtensions by container.repoManager.loadedExtensions.collectAsState()
+    val showNsfw by container.appPreferences.showNsfwSources.changes()
+        .collectAsState(container.appPreferences.showNsfwSources.get())
 
     val mergedItems = remember(installedRows, remoteCatalog, loadedExtensions) {
         container.repoManager.mergeDisplayItems(installedRows, remoteCatalog)
@@ -86,15 +88,16 @@ fun ExtensionsScreen(
     var pendingTrust by remember { mutableStateOf<InstallResult.NeedsTrustConfirmation?>(null) }
     var activeSettingsSource by remember { mutableStateOf<ConfigurableSource?>(null) }
 
-    val filteredItems = remember(mergedItems, searchQuery, langFilter) {
+    val filteredItems = remember(mergedItems, searchQuery, langFilter, showNsfw) {
         mergedItems.filter { item ->
+            val matchesNsfw = showNsfw || !item.isNsfw || item.state != ExtensionInstallState.NOT_INSTALLED
             val matchesLang = langFilter == "all" ||
                 item.state != ExtensionInstallState.NOT_INSTALLED ||
                 item.languages.any { it.equals(langFilter, ignoreCase = true) || it.equals("all", ignoreCase = true) }
             val matchesQuery = searchQuery.isBlank() ||
                 item.name.contains(searchQuery, ignoreCase = true) ||
                 item.pkgName.contains(searchQuery, ignoreCase = true)
-            matchesLang && matchesQuery
+            matchesNsfw && matchesLang && matchesQuery
         }
     }
 

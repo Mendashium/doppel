@@ -13,12 +13,16 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +30,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -45,17 +50,21 @@ import androidx.compose.ui.window.application
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
 import kotlin.system.exitProcess
+import yokai.desktop.downloads.DownloadTaskStatus
 import yokai.desktop.ui.BrowseSourceScreen
+import yokai.desktop.ui.DownloadsScreen
 import yokai.desktop.ui.ExtensionsScreen
 import yokai.desktop.ui.LibraryScreen
 import yokai.desktop.ui.MangaDetailScreen
 import yokai.desktop.ui.ReaderScreen
+import yokai.desktop.ui.SettingsScreen
 import yokai.desktop.ui.SourcesScreen
 import yokai.desktop.ui.SyncSettingsDialog
 
 fun main() = application {
     val container = remember { DesktopAppContainer() }
     val windowState = remember { WindowState(size = DpSize(1240.dp, 820.dp)) }
+    var showConfirmExit by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -63,11 +72,19 @@ fun main() = application {
         }
     }
 
+    fun exitNow() {
+        container.close()
+        exitApplication()
+        exitProcess(0)
+    }
+
     Window(
         onCloseRequest = {
-            container.close()
-            exitApplication()
-            exitProcess(0)
+            if (container.appPreferences.confirmExit.get()) {
+                showConfirmExit = true
+            } else {
+                exitNow()
+            }
         },
         state = windowState,
         title = "YokaiWin",
@@ -89,15 +106,44 @@ fun main() = application {
             onDispose { window.removeWindowFocusListener(listener) }
         }
         YokaiDesktopRoot(container)
+        if (showConfirmExit) {
+            AlertDialog(
+                onDismissRequest = { showConfirmExit = false },
+                title = { Text("Exit YokaiWin?") },
+                text = { Text("Any active downloads will pause until next launch.") },
+                confirmButton = {
+                    Button(onClick = { exitNow() }) { Text("Exit") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showConfirmExit = false }) { Text("Cancel") }
+                },
+            )
+        }
     }
 }
 
 @Composable
 private fun YokaiDesktopRoot(container: DesktopAppContainer) {
-    var darkTheme by remember { mutableStateOf(true) }
+    val themeMode by container.appPreferences.themeMode.changes()
+        .collectAsState(initial = container.appPreferences.themeMode.get())
+    val darkTheme = themeMode == DesktopThemeMode.DARK
     var showSyncDialog by remember { mutableStateOf(false) }
     val syncStatus by container.syncEngine.status.collectAsState()
-    val backStack = remember { mutableStateListOf<DesktopRoute>(DesktopRoute.Library) }
+    val downloadQueue by container.downloadManager.queueState.collectAsState()
+    val activeDownloadCount = remember(downloadQueue) {
+        downloadQueue.count {
+            it.status == DownloadTaskStatus.QUEUED || it.status == DownloadTaskStatus.DOWNLOADING
+        }
+    }
+    val initialRoute = remember {
+        when (container.appPreferences.startupTab.get()) {
+            DesktopStartupTab.LIBRARY -> DesktopRoute.Library
+            DesktopStartupTab.SOURCES -> DesktopRoute.Sources
+            DesktopStartupTab.EXTENSIONS -> DesktopRoute.Extensions
+            DesktopStartupTab.DOWNLOADS -> DesktopRoute.Downloads
+        }
+    }
+    val backStack = remember { mutableStateListOf<DesktopRoute>(initialRoute) }
     val currentRoute = backStack.last()
 
     fun navigateToTab(tab: DesktopRoute) {
@@ -153,6 +199,28 @@ private fun YokaiDesktopRoot(container: DesktopAppContainer) {
                             icon = { Icon(Icons.Outlined.Extension, contentDescription = null) },
                             label = { Text("Extensions") },
                         )
+                        NavigationRailItem(
+                            selected = currentRoute is DesktopRoute.Downloads,
+                            onClick = { navigateToTab(DesktopRoute.Downloads) },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (activeDownloadCount > 0) {
+                                            Badge { Text("$activeDownloadCount") }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Outlined.Download, contentDescription = "Downloads")
+                                }
+                            },
+                            label = { Text("Downloads") },
+                        )
+                        NavigationRailItem(
+                            selected = currentRoute is DesktopRoute.Settings,
+                            onClick = { navigateToTab(DesktopRoute.Settings) },
+                            icon = { Icon(Icons.Outlined.Settings, contentDescription = "Settings") },
+                            label = { Text("Settings") },
+                        )
                         Spacer(Modifier.weight(1f))
                         NavigationRailItem(
                             selected = showSyncDialog,
@@ -171,7 +239,11 @@ private fun YokaiDesktopRoot(container: DesktopAppContainer) {
                             label = { Text("Sync") },
                         )
                         IconButton(
-                            onClick = { darkTheme = !darkTheme },
+                            onClick = {
+                                container.appPreferences.themeMode.set(
+                                    if (darkTheme) DesktopThemeMode.LIGHT else DesktopThemeMode.DARK,
+                                )
+                            },
                             modifier = Modifier.padding(bottom = 12.dp),
                         ) {
                             Icon(
@@ -211,6 +283,12 @@ private fun YokaiDesktopRoot(container: DesktopAppContainer) {
                             DesktopRoute.Extensions -> ExtensionsScreen(
                                 container = container,
                                 onOpenSourceBrowse = { sourceId -> pushRoute(DesktopRoute.BrowseSource(sourceId)) },
+                            )
+                            DesktopRoute.Downloads -> DownloadsScreen(container = container)
+                            DesktopRoute.Settings -> SettingsScreen(
+                                container = container,
+                                onOpenSyncSettings = { showSyncDialog = true },
+                                onGoExtensions = { navigateToTab(DesktopRoute.Extensions) },
                             )
                             is DesktopRoute.BrowseSource -> BrowseSourceScreen(
                                 container = container,
