@@ -8,6 +8,56 @@ CREATE TABLE chapter_position (
     PRIMARY KEY (source_id, manga_url, chapter_url)
 );
 
+CREATE TABLE sync_client_meta (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    last_seq INTEGER NOT NULL DEFAULT 0,
+    first_sync_completed INTEGER NOT NULL DEFAULT 0,
+    last_sync_at INTEGER NOT NULL DEFAULT 0
+);
+
+INSERT OR IGNORE INTO sync_client_meta (id, last_seq, first_sync_completed, last_sync_at)
+VALUES (1, 0, 0, 0);
+
+CREATE TABLE sync_outbox (
+    source_id INTEGER NOT NULL,
+    manga_url TEXT NOT NULL,
+    chapter_url TEXT NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0,
+    bookmark INTEGER NOT NULL DEFAULT 0,
+    page_number INTEGER NOT NULL DEFAULT 0,
+    offset_fraction REAL NOT NULL DEFAULT 0.0,
+    edited_at INTEGER NOT NULL,
+    is_first_sync INTEGER NOT NULL DEFAULT 0,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source_id, manga_url, chapter_url)
+);
+
+CREATE TABLE sync_remote_state (
+    source_id INTEGER NOT NULL,
+    manga_url TEXT NOT NULL,
+    chapter_url TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    edited_at INTEGER NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (source_id, manga_url, chapter_url)
+);
+
+CREATE TABLE pending_remote_progress (
+    source_id INTEGER NOT NULL,
+    manga_url TEXT NOT NULL,
+    chapter_url TEXT NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0,
+    bookmark INTEGER NOT NULL DEFAULT 0,
+    page_number INTEGER NOT NULL DEFAULT 0,
+    offset_fraction REAL NOT NULL DEFAULT 0.0,
+    revision INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    edited_at INTEGER NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (source_id, manga_url, chapter_url)
+);
+
 selectPosition:
 SELECT *
 FROM chapter_position
@@ -25,6 +75,125 @@ ON CONFLICT(source_id, manga_url, chapter_url) DO UPDATE SET
 
 deletePosition:
 DELETE FROM chapter_position
+WHERE source_id = :source_id
+  AND manga_url = :manga_url
+  AND chapter_url = :chapter_url;
+
+getSyncMeta:
+SELECT *
+FROM sync_client_meta
+WHERE id = 1;
+
+ensureSyncMeta:
+INSERT OR IGNORE INTO sync_client_meta(id, last_seq, first_sync_completed, last_sync_at)
+VALUES (1, 0, 0, 0);
+
+updateSyncMetaSeq:
+UPDATE sync_client_meta
+SET last_seq = :last_seq,
+    last_sync_at = :last_sync_at
+WHERE id = 1;
+
+markFirstSyncCompleted:
+UPDATE sync_client_meta
+SET first_sync_completed = 1
+WHERE id = 1;
+
+selectOutboxBatch:
+SELECT *
+FROM sync_outbox
+ORDER BY edited_at ASC
+LIMIT :limit;
+
+countOutbox:
+SELECT COUNT(*)
+FROM sync_outbox;
+
+selectOutboxEditedAt:
+SELECT edited_at
+FROM sync_outbox
+WHERE source_id = :source_id
+  AND manga_url = :manga_url
+  AND chapter_url = :chapter_url;
+
+upsertOutbox:
+INSERT INTO sync_outbox(
+    source_id, manga_url, chapter_url, read, bookmark, page_number, offset_fraction,
+    edited_at, is_first_sync, retry_count
+)
+VALUES (
+    :source_id, :manga_url, :chapter_url, :read, :bookmark, :page_number, :offset_fraction,
+    :edited_at, :is_first_sync, 0
+)
+ON CONFLICT(source_id, manga_url, chapter_url) DO UPDATE SET
+    read = excluded.read,
+    bookmark = excluded.bookmark,
+    page_number = excluded.page_number,
+    offset_fraction = excluded.offset_fraction,
+    edited_at = excluded.edited_at,
+    is_first_sync = CASE
+        WHEN excluded.edited_at > 0 THEN 0
+        ELSE sync_outbox.is_first_sync
+    END,
+    retry_count = 0;
+
+deleteOutboxIfNotNewer:
+DELETE FROM sync_outbox
+WHERE source_id = :source_id
+  AND manga_url = :manga_url
+  AND chapter_url = :chapter_url
+  AND edited_at <= :pushed_edited_at;
+
+incrementOutboxRetry:
+UPDATE sync_outbox
+SET retry_count = retry_count + 1
+WHERE source_id = :source_id
+  AND manga_url = :manga_url
+  AND chapter_url = :chapter_url;
+
+selectRemoteState:
+SELECT *
+FROM sync_remote_state
+WHERE source_id = :source_id
+  AND manga_url = :manga_url
+  AND chapter_url = :chapter_url;
+
+upsertRemoteState:
+INSERT INTO sync_remote_state(source_id, manga_url, chapter_url, revision, seq, edited_at, updated_by)
+VALUES (:source_id, :manga_url, :chapter_url, :revision, :seq, :edited_at, :updated_by)
+ON CONFLICT(source_id, manga_url, chapter_url) DO UPDATE SET
+    revision = excluded.revision,
+    seq = excluded.seq,
+    edited_at = excluded.edited_at,
+    updated_by = excluded.updated_by;
+
+upsertPendingProgress:
+INSERT INTO pending_remote_progress(
+    source_id, manga_url, chapter_url, read, bookmark, page_number, offset_fraction,
+    revision, seq, edited_at, updated_by
+)
+VALUES (
+    :source_id, :manga_url, :chapter_url, :read, :bookmark, :page_number, :offset_fraction,
+    :revision, :seq, :edited_at, :updated_by
+)
+ON CONFLICT(source_id, manga_url, chapter_url) DO UPDATE SET
+    read = excluded.read,
+    bookmark = excluded.bookmark,
+    page_number = excluded.page_number,
+    offset_fraction = excluded.offset_fraction,
+    revision = excluded.revision,
+    seq = excluded.seq,
+    edited_at = excluded.edited_at,
+    updated_by = excluded.updated_by;
+
+selectPendingForManga:
+SELECT *
+FROM pending_remote_progress
+WHERE source_id = :source_id
+  AND manga_url = :manga_url;
+
+deletePendingProgress:
+DELETE FROM pending_remote_progress
 WHERE source_id = :source_id
   AND manga_url = :manga_url
   AND chapter_url = :chapter_url;
