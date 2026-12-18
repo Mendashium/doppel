@@ -12,11 +12,12 @@ CREATE TABLE sync_client_meta (
     id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
     last_seq INTEGER NOT NULL DEFAULT 0,
     first_sync_completed INTEGER NOT NULL DEFAULT 0,
-    last_sync_at INTEGER NOT NULL DEFAULT 0
+    last_sync_at INTEGER NOT NULL DEFAULT 0,
+    library_first_sync_completed INTEGER NOT NULL DEFAULT 0
 );
 
-INSERT OR IGNORE INTO sync_client_meta (id, last_seq, first_sync_completed, last_sync_at)
-VALUES (1, 0, 0, 0);
+INSERT OR IGNORE INTO sync_client_meta (id, last_seq, first_sync_completed, last_sync_at, library_first_sync_completed)
+VALUES (1, 0, 0, 0, 0);
 
 CREATE TABLE sync_outbox (
     source_id INTEGER NOT NULL,
@@ -58,6 +59,61 @@ CREATE TABLE pending_remote_progress (
     PRIMARY KEY (source_id, manga_url, chapter_url)
 );
 
+CREATE TABLE sync_category_map (
+    local_id INTEGER NOT NULL PRIMARY KEY,
+    sync_id TEXT NOT NULL UNIQUE,
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE sync_library_outbox (
+    source_id INTEGER NOT NULL,
+    manga_url TEXT NOT NULL,
+    in_library INTEGER NOT NULL DEFAULT 1,
+    date_added INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL DEFAULT '',
+    author TEXT,
+    artist TEXT,
+    description TEXT,
+    genres TEXT,
+    status INTEGER NOT NULL DEFAULT 0,
+    thumbnail_url TEXT,
+    category_ids_json TEXT NOT NULL DEFAULT '[]',
+    edited_at INTEGER NOT NULL,
+    is_first_sync INTEGER NOT NULL DEFAULT 0,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source_id, manga_url)
+);
+
+CREATE TABLE sync_library_remote_state (
+    source_id INTEGER NOT NULL,
+    manga_url TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    edited_at INTEGER NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (source_id, manga_url)
+);
+
+CREATE TABLE sync_category_outbox (
+    sync_id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    flags INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    edited_at INTEGER NOT NULL,
+    is_first_sync INTEGER NOT NULL DEFAULT 0,
+    retry_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE sync_category_remote_state (
+    sync_id TEXT NOT NULL PRIMARY KEY,
+    revision INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    edited_at INTEGER NOT NULL,
+    updated_by TEXT NOT NULL
+);
+
+-- Chapter position queries
 selectPosition:
 SELECT *
 FROM chapter_position
@@ -79,14 +135,15 @@ WHERE source_id = :source_id
   AND manga_url = :manga_url
   AND chapter_url = :chapter_url;
 
+-- Sync metadata queries
 getSyncMeta:
 SELECT *
 FROM sync_client_meta
 WHERE id = 1;
 
 ensureSyncMeta:
-INSERT OR IGNORE INTO sync_client_meta(id, last_seq, first_sync_completed, last_sync_at)
-VALUES (1, 0, 0, 0);
+INSERT OR IGNORE INTO sync_client_meta(id, last_seq, first_sync_completed, last_sync_at, library_first_sync_completed)
+VALUES (1, 0, 0, 0, 0);
 
 updateSyncMetaSeq:
 UPDATE sync_client_meta
@@ -99,6 +156,12 @@ UPDATE sync_client_meta
 SET first_sync_completed = 1
 WHERE id = 1;
 
+markLibraryFirstSyncCompleted:
+UPDATE sync_client_meta
+SET library_first_sync_completed = 1
+WHERE id = 1;
+
+-- Progress outbox queries
 selectOutboxBatch:
 SELECT *
 FROM sync_outbox
@@ -151,6 +214,7 @@ WHERE source_id = :source_id
   AND manga_url = :manga_url
   AND chapter_url = :chapter_url;
 
+-- Progress remote state & pending
 selectRemoteState:
 SELECT *
 FROM sync_remote_state
@@ -197,3 +261,163 @@ DELETE FROM pending_remote_progress
 WHERE source_id = :source_id
   AND manga_url = :manga_url
   AND chapter_url = :chapter_url;
+
+-- Category ID mapping queries
+selectCategorySyncIdByLocalId:
+SELECT sync_id
+FROM sync_category_map
+WHERE local_id = :local_id;
+
+selectCategoryLocalIdBySyncId:
+SELECT local_id
+FROM sync_category_map
+WHERE sync_id = :sync_id
+  AND deleted = 0;
+
+upsertCategoryMap:
+INSERT INTO sync_category_map(local_id, sync_id, deleted)
+VALUES (:local_id, :sync_id, :deleted)
+ON CONFLICT(local_id) DO UPDATE SET
+    sync_id = excluded.sync_id,
+    deleted = excluded.deleted;
+
+markCategoryMapDeleted:
+UPDATE sync_category_map
+SET deleted = 1
+WHERE local_id = :local_id;
+
+deleteCategoryMapBySyncId:
+DELETE FROM sync_category_map
+WHERE sync_id = :sync_id;
+
+-- Library outbox queries
+selectLibraryOutboxBatch:
+SELECT *
+FROM sync_library_outbox
+ORDER BY edited_at ASC
+LIMIT :limit;
+
+countLibraryOutbox:
+SELECT COUNT(*)
+FROM sync_library_outbox;
+
+selectLibraryOutboxEditedAt:
+SELECT edited_at
+FROM sync_library_outbox
+WHERE source_id = :source_id
+  AND manga_url = :manga_url;
+
+upsertLibraryOutbox:
+INSERT INTO sync_library_outbox(
+    source_id, manga_url, in_library, date_added,
+    title, author, artist, description, genres, status, thumbnail_url,
+    category_ids_json, edited_at, is_first_sync, retry_count
+)
+VALUES (
+    :source_id, :manga_url, :in_library, :date_added,
+    :title, :author, :artist, :description, :genres, :status, :thumbnail_url,
+    :category_ids_json, :edited_at, :is_first_sync, 0
+)
+ON CONFLICT(source_id, manga_url) DO UPDATE SET
+    in_library = excluded.in_library,
+    date_added = excluded.date_added,
+    title = excluded.title,
+    author = excluded.author,
+    artist = excluded.artist,
+    description = excluded.description,
+    genres = excluded.genres,
+    status = excluded.status,
+    thumbnail_url = excluded.thumbnail_url,
+    category_ids_json = excluded.category_ids_json,
+    edited_at = excluded.edited_at,
+    is_first_sync = CASE
+        WHEN excluded.edited_at > 0 THEN 0
+        ELSE sync_library_outbox.is_first_sync
+    END,
+    retry_count = 0;
+
+deleteLibraryOutboxIfNotNewer:
+DELETE FROM sync_library_outbox
+WHERE source_id = :source_id
+  AND manga_url = :manga_url
+  AND edited_at <= :pushed_edited_at;
+
+incrementLibraryOutboxRetry:
+UPDATE sync_library_outbox
+SET retry_count = retry_count + 1
+WHERE source_id = :source_id
+  AND manga_url = :manga_url;
+
+selectLibraryRemoteState:
+SELECT *
+FROM sync_library_remote_state
+WHERE source_id = :source_id
+  AND manga_url = :manga_url;
+
+upsertLibraryRemoteState:
+INSERT INTO sync_library_remote_state(source_id, manga_url, revision, seq, edited_at, updated_by)
+VALUES (:source_id, :manga_url, :revision, :seq, :edited_at, :updated_by)
+ON CONFLICT(source_id, manga_url) DO UPDATE SET
+    revision = excluded.revision,
+    seq = excluded.seq,
+    edited_at = excluded.edited_at,
+    updated_by = excluded.updated_by;
+
+-- Category outbox queries
+selectCategoryOutboxBatch:
+SELECT *
+FROM sync_category_outbox
+ORDER BY edited_at ASC
+LIMIT :limit;
+
+countCategoryOutbox:
+SELECT COUNT(*)
+FROM sync_category_outbox;
+
+selectCategoryOutboxEditedAt:
+SELECT edited_at
+FROM sync_category_outbox
+WHERE sync_id = :sync_id;
+
+upsertCategoryOutbox:
+INSERT INTO sync_category_outbox(
+    sync_id, name, sort_order, flags, deleted, edited_at, is_first_sync, retry_count
+)
+VALUES (
+    :sync_id, :name, :sort_order, :flags, :deleted, :edited_at, :is_first_sync, 0
+)
+ON CONFLICT(sync_id) DO UPDATE SET
+    name = excluded.name,
+    sort_order = excluded.sort_order,
+    flags = excluded.flags,
+    deleted = excluded.deleted,
+    edited_at = excluded.edited_at,
+    is_first_sync = CASE
+        WHEN excluded.edited_at > 0 THEN 0
+        ELSE sync_category_outbox.is_first_sync
+    END,
+    retry_count = 0;
+
+deleteCategoryOutboxIfNotNewer:
+DELETE FROM sync_category_outbox
+WHERE sync_id = :sync_id
+  AND edited_at <= :pushed_edited_at;
+
+incrementCategoryOutboxRetry:
+UPDATE sync_category_outbox
+SET retry_count = retry_count + 1
+WHERE sync_id = :sync_id;
+
+selectCategoryRemoteState:
+SELECT *
+FROM sync_category_remote_state
+WHERE sync_id = :sync_id;
+
+upsertCategoryRemoteState:
+INSERT INTO sync_category_remote_state(sync_id, revision, seq, edited_at, updated_by)
+VALUES (:sync_id, :revision, :seq, :edited_at, :updated_by)
+ON CONFLICT(sync_id) DO UPDATE SET
+    revision = excluded.revision,
+    seq = excluded.seq,
+    edited_at = excluded.edited_at,
+    updated_by = excluded.updated_by;

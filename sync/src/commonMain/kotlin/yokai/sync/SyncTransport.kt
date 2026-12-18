@@ -30,3 +30,31 @@ interface SyncLocalChapterBridge {
      */
     suspend fun applyRemoteProgress(progress: RemoteChapterProgress): Boolean
 }
+
+interface SyncLocalLibraryBridge {
+    /** Collects existing local categories for pre-sync ID derivation and upload. */
+    suspend fun snapshotExistingCategories(): List<LocalCategorySnapshot>
+
+    /** Collects existing favorited manga and their assigned local category IDs. */
+    suspend fun snapshotExistingLibraryEntries(): List<LocalLibrarySnapshot>
+
+    /**
+     * Creates, updates, renames, or deletes a local category matching [category].
+     * When [existingLocalId] is null and `!category.deleted`, implementations should also check
+     * for an unmapped pre-sync category with matching normalized name so first sync merges cleanly.
+     * Returns the local category row ID (or null if deleted).
+     */
+    suspend fun applyRemoteCategory(
+        category: RemoteCategoryRecord,
+        existingLocalId: Long?,
+    ): Long?
+
+    /**
+     * Applies an incoming library entry (addition, metadata update, removal marker `inLibrary = false`,
+     * and assigned [mappedLocalCategoryIds]).
+     */
+    suspend fun applyRemoteLibraryEntry(
+        entry: RemoteLibraryEntry,
+        mappedLocalCategoryIds: List<Long>,
+    )
+}
