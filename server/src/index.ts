@@ -9,8 +9,8 @@ import type {
 } from "./types";
 
 /** Safe batch cap tuned for Cloudflare D1 free plan (max 50 queries/invocation, 10 ms CPU). */
-export const MAX_PUSH_BATCH = 10;
-export const MAX_PULL_LIMIT = 50;
+const MAX_PUSH_BATCH = 10;
+const MAX_PULL_LIMIT = 50;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
