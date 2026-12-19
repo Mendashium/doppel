@@ -219,3 +219,15 @@ val packageExe by tasks.registering(Exec::class) {
     }
     args("--java-options", "-Dfile.encoding=UTF-8")
 }
+
+val packagePortableZip by tasks.registering(Zip::class) {
+    group = "distribution"
+    description = "Packages the standalone Doppel Windows app-image into a portable .zip archive"
+    dependsOn(packageAppImage)
+    from(jpackageDestDir.map { it.dir("Doppel") })
+    into("Doppel")
+    archiveBaseName.set("Doppel")
+    archiveVersion.set("1.0.0")
+    archiveClassifier.set("windows-portable")
+    destinationDirectory.set(jpackageDestDir)
+}
