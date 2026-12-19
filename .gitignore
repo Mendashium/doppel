@@ -11,3 +11,7 @@
 .kotlin/
 kls_database.db
 weblate.conf
+keystore/
+*.jks
+*.keystore
+keystore.properties

@@ -1,167 +1,142 @@
 <div align="center">
 
-<a href="https://github.com/null2264/yokai">
-    <img src="./.github/readme-images/app-icon.webp" alt="Yokai logo" height="200px" width="200px" />
-</a>
+<img src="./desktop/src/main/resources/doppel.png" alt="Doppel logo" width="160" height="160" />
 
-# Yōkai
+# Doppel
 
-</div>
+**Personal Manga Reader for Windows & Android with Two-Way Progress, Library & Category Sync**
 
-<div align="center">
-
-A free and open source manga reader
-
-[![Discord: Mihon](https://img.shields.io/discord/1195734228319617024.svg?label=&labelColor=6A7EC2&color=7389D8&logo=discord&logoColor=FFFFFF)](https://discord.gg/mihon)
-[![Mirror: GitLab](https://img.shields.io/badge/mirror-GitLab-orange.svg?labelColor=27303D)](https://gitlab.com/null2264/yokai)
-[![Mirror: git.aap](https://img.shields.io/badge/mirror-git.aap-red.svg?labelColor=27303D)](https://git.aap.my.id/null2264/yokai)
-
-[![CI](https://github.com/null2264/yokai/actions/workflows/build_push.yml/badge.svg?labelColor=27303D)](https://github.com/null2264/yokai/actions/workflows/build_push.yml)
-[![License: Apache-2.0](https://img.shields.io/github/license/null2264/yokai?labelColor=27303D&color=0877d2)](/LICENSE)
-[![Translation status](https://img.shields.io/weblate/progress/yokai?labelColor=27303D&color=946300)](https://hosted.weblate.org/engage/yokai/)
-
-<img src="./.github/readme-images/screens.gif" alt="Yokai screenshots" />
-
-## Download
-
-[![Yokai Stable](https://img.shields.io/github/v/release/null2264/yokai?maxAge=3600&label=Stable&labelColor=06599d&color=043b69&filter=v*)](https://github.com/null2264/yokai/releases)
-[![Yokai Nightly](https://img.shields.io/github/v/release/null2264/yokai-nightly?maxAge=3600&label=Nightly&labelColor=2c2c47&color=1c1c39&filter=r*)](https://github.com/null2264/yokai-nightly/releases)
-
-*Requires Android 8.0 or higher.*
-
-## About Fork
-
-This fork was created for personal usage, the name Yōkai is chosen in theme of my "paranormal" fork collection, all of them are made for personal purposes, to explore the language used to made them, explore new tech, or simply want to add my own twists that may not accepted by upstream as a PR.
-
-~~Updates are sporadic, sometime fast, sometime slow.~~ I just did my thesis result seminar + final defense, but I still have revisions to do before I can fully go back to maintain Yōkai. I hope you can understand. As I said on the note in v1.10.0 release, I'll still look through PRs every now and then, so feel free to make a PR if you really need something.
-
-As of the time of writing, this fork is currently focusing on migrating to a much more modern infrastructure, some features may be added, but most changes are happening behind the scene.
-
-## Features
-
-<div align="left">
-
-<details open="">
-    <summary><h3>From Yōkai</h3></summary>
-
-* NSFW/SFW library filter (taken from [TachiyomiSY](https://github.com/jobobby04/TachiyomiSY)).
-* Fix backup incompatibility with upstream.
-* New theme.
-* Local Source chapters now reads ComicInfo.xml for chapter title, number, and scanlator.
-
-</details>
-
-<details open="">
-    <summary><h3>From upstream (Tachiyomi/Mihon)</h3></summary>
-
-* Local reading of downloaded content.
-* A configurable reader with multiple viewers, reading directions and other settings.
-* Tracker support:
-  [MyAnimeList](https://myanimelist.net/),
-  [AniList](https://anilist.co/),
-  [Kitsu](https://kitsu.app/explore/anime),
-  [Manga Updates](https://www.mangaupdates.com/),
-  [Shikimori](https://shikimori.one),
-  and [Bangumi](https://bgm.tv/) support.
-* Categories to organize your library.
-* Light and dark themes.
-* Schedule updating your library for new chapters.
-* Create backups locally to read offline or to your desired cloud service.
-
-</details>
-
-<details>
-    <summary><h3>From J2K</h3></summary>
-
-* UI redesign.
-* New Manga details screens, themed by their manga covers.
-* Combine 2 pages while reading into a single one for a better tablet experience.
-* An expanded toolbar for easier one handed use (with the option to reduce the size back down).
-* Floating searchbar to easily start a search in your library or while browsing.
-* Library redesigned as a single list view: See categories listed in a vertical view, that can be collasped or expanded with a tap.
-* Staggered Library grid.
-* Drag & Drop Sorting in Library.
-* Dynamic Categories: Group your library automatically by the tags, tracking status, source, and more.
-* New Recents page: Providing quick access to newly added manga, new chapters, and to continue where you left on in a series.
-* Stats Page.
-* New Themes.
-* Dynamic Shortcuts: open the latest chapter of what you were last reading right from your homescreen.
-* [New material snackbar](.github/readme-images/material%20snackbar.png): Removing manga now auto deletes chapters and has an undo button in case you change your mind.
-* Batch Auto-Source Migration (taken from [TachiyomiEH](https://github.com/NerdNumber9/TachiyomiEH)).
-* [Share sheets upgrade for Android 10](.github/readme-images/share%20menu.png)
-* View all chapters right in the reader.
-* A lot more Material Design You additions.
-* Android 12 features such as automatic extension and app updates.
-
-</details>
+Built from a fork of [null2264/yokai](https://github.com/null2264/yokai), adding a native Windows Compose Desktop client powered by Suwayomi-Server's AndroidCompat layer and a private Cloudflare Workers + D1 sync backend.
 
 </div>
 
-## Contributing
+---
 
-Pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.
+## Features (Version 1)
 
-<div align="left">
+- **Windows Desktop Client (`Doppel`):**
+  - Runs Android manga extensions natively on Windows via `AndroidCompat` + Dex2Jar, with repository management (`index.pb` & JSON), signature trust checks, extension preferences, and JCEF WebView Cloudflare challenge solving.
+  - **Long Strip & Single-Page Readers:** Zero-gap continuous vertical scrolling, readable max-width control, sliding bitmap memory window, smooth wheel + keyboard navigation, and fractional in-page scroll persistence (`offset_fraction`) across restarts and window resizes.
+  - **Library & Categories:** Full add/remove support, category management, filtering, search, keyboard shortcuts (`Ctrl+1..5` tabs, `Ctrl+F` filter, `F5` refresh, `Esc` back), and Desktop Settings modeled after Yokai Android.
+  - **Local-Only Offline Downloads:** Concurrent chapter downloader with Pause/Resume/Cancel, offline reader playback straight from disk, and optional auto-delete after reading (strictly local to Windows, never synced).
+- **Android Client (`Doppel`):**
+  - Built alongside official Yokai with its own release ID (`com.mendashium.doppel`), custom icon/name, zero upstream updater or Firebase telemetry, Long Strip `offset_fraction` save/restore, and one-tap QR pairing.
+- **Two-Way Sync (`server/` + `:sync` KMP module):**
+  - Syncs **chapter read/unread status, bookmarks, last page, long-strip in-page fraction, library additions/removals, and categories** between your two devices.
+  - Offline queue with retryable batches, deferred application for unknown manga, permanent category IDs (`legacy:<sha256>` pre-sync, random UUIDs post-sync, immutable across renames), atomic SQL conditional upserts, server clock-skew correction, and full conflict logs (`conflict_log`, `library_conflict_log`).
+  - *Excluded from v1:* double-page mode, trackers, download syncing, and history sync.
 
-<details><summary>Issues</summary>
+---
 
-**Before reporting a new issue, take a look at the [FAQ](https://mihon.app/docs/faq/general), the [changelog](https://github.com/null2264/yokai/releases) and the already opened [issues](https://github.com/null2264/yokai/issues).**
+## Architecture
 
-</details>
+```mermaid
+flowchart LR
+    subgraph PC["Windows Desktop (:desktop)"]
+        DUI["Compose Multiplatform UI\n(Library, Long Strip, Settings, Offline Downloads)"]
+        DC["DesktopRepository\n(yokai-desktop.db)"]
+        AC["AndroidCompat + JCEF\n(Runs Android Extensions)"]
+        DUI --> DC
+        DUI --> AC
+    end
 
-<details><summary>Bugs</summary>
+    subgraph Phone["Android App (:app)"]
+        AUI["Yokai UI + WebtoonViewer\n(offset_fraction + QR Scanner)"]
+        ADB["Upstream Android DB"]
+        AUI --> ADB
+    end
 
-* Include version (**Settings → About → Version**).
-  * If not latest, try updating, it may have already been solved.
-  * Dev version is equal to the number of commits as seen in the main page.
-* Include steps to reproduce (if not obvious from description).
-* Include screenshot (if needed).
-* If it could be device-dependent, try reproducing on another device (if possible).
-* For large logs use [Pastebin](https://pastebin.com/) (or similar).
-* Don't group unrelated requests into one issue.
-- **DO**: [Example #1](https://git.mihon.tech/tachiyomi/tachiyomi/issues/24), [Example #2](https://git.mihon.tech/tachiyomi/tachiyomi/issues/71).
-- **DON'T**: [Example #1](https://git.mihon.tech/tachiyomi/tachiyomi/issues/75).
+    subgraph SharedSync["Shared Kotlin Multiplatform (:sync)"]
+        SE["SyncEngine + Outbox Queue\n(yokai-sync.db)"]
+    end
 
-</details>
+    subgraph CF["Cloudflare Free Plan (server/)"]
+        W["Cloudflare Worker\n(TypeScript HTTPS API + SHA-256 Bearer Auth)"]
+        D1[("Cloudflare D1\n(chapter_progress, library_entries,\nsync_categories, conflict_log)")]
+        W --> D1
+    end
 
-<details><summary>Feature Requests</summary>
+    DC <--> SE
+    ADB <--> SE
+    SE <-->|"HTTPS JSON (Batch <= 10)"| W
+```
 
-* Write a detailed issue, explaning what it should do or how.
-  * Avoid writing just "like X app does"
-* Include screenshot (if needed).
+---
 
-</details>
+## Prerequisites
 
-</div>
+- **JDK 21** (used for both Desktop packaging and Android builds; Android compiles to Java 17 bytecode)
+- **Android SDK** (compileSdk 36, minSdk 26, NDK 27.2.12479018)
+- **WiX Toolset v3** (`candle.exe` + `light.exe` in `PATH` or `D:\wix`, needed only for building the Windows `.exe` installer)
+- **Node.js 20+** and a free **Cloudflare** account (`workers.dev` + D1 free tier)
 
-### Credits
+---
 
-Thank you to all the people who have contributed!
+## Setup Guide
 
-<a href="https://github.com/null2264/yokai/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=null2264/yokai" alt="Yokai app contributors" title="Yokai app contributors" width="600"/>
-</a>
+### 1. Deploy the Private Sync Server (One Command)
 
-### Disclaimer
+Run inside `server/`:
 
-The developer(s) of this application does not have any affiliation with the content providers available, and this application hosts zero content.
+```powershell
+cd server
+npm install
+npm run setup
+```
 
-### License
+`npm run setup` ([setup.mjs](./server/scripts/setup.mjs)):
+1. Verifies your Cloudflare Wrangler login (`wrangler login` if needed).
+2. Creates/reuses the `yokai-sync-db` D1 database and stores your `database_id` inside gitignored `server/wrangler.local.toml` (keeping [server/wrangler.toml](./server/wrangler.toml) clean).
+3. Applies [schema.sql](./server/schema.sql) remotely and deploys the Worker.
+4. Registers two SHA-256 hashed device keys (`Windows PC` and `Android Phone`), optionally writes `%APPDATA%\Doppel\sync-config.json`, and prints a **pairing QR code** in the terminal.
 
-<pre>
-Copyright © 2015 Javier Tomás
-Copyright © 2024 null2264
+### 2. Install & Run on Windows
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Build the standalone Setup installer (requires WiX Toolset v3) or portable app-image:
 
-http://www.apache.org/licenses/LICENSE-2.0
+```powershell
+# Single-file Windows setup installer -> desktop/build/jpackage/Doppel-1.0.0.exe
+.\gradlew.bat :desktop:packageExe
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-</pre>
-</div>
+# Or portable folder -> desktop/build/jpackage/Doppel/Doppel.exe
+.\gradlew.bat :desktop:packageAppImage
+```
+
+In **Doppel** on Windows, click **Sync** in the bottom-left rail (if you skipped auto-writing during `npm run setup`) and paste your Worker URL and PC Bearer key.
+
+### 3. Build & Pair Android
+
+Debug and release builds have distinct application IDs (`com.mendashium.doppel.debug` vs `com.mendashium.doppel`), so if migrating from debug to release, create a backup in debug and restore it inside release.
+
+```powershell
+# Debug APK
+.\gradlew.bat :app:assembleDevDebug
+
+# Signed Release APK (configure keystore/keystore.properties on disk; never commit keystores)
+.\gradlew.bat :app:assembleDevRelease
+```
+
+On Android, open **More → Settings → Progress & Library Sync → Scan Pairing QR Code** and scan the QR printed by `npm run setup`.
+
+---
+
+## Testing & Verification
+
+```powershell
+# Cloudflare Worker conflict & endpoint unit tests (Vitest + node:sqlite)
+cd server
+npm run typecheck
+npm test
+
+# Shared KMP sync engine + Desktop tests
+.\gradlew.bat :sync:desktopTest :desktop:test
+```
+
+---
+
+## Credits & Licenses
+
+- **[null2264/yokai](https://github.com/null2264/yokai)** — upstream Android codebase (Apache-2.0).
+- **[Suwayomi-Server](https://github.com/Suwayomi/Suwayomi-Server)** — `androidcompat` design & implementation patterns allowing Android extensions to run on JVM Desktop (Apache-2.0 / MPL-2.0 notices preserved in `androidcompat/`).
+- **[Keiyoushi Extensions](https://github.com/keiyoushi/extensions)** — repository protobuf index compatibility.
+- **[ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded)** — embedded QR pairing scanner (Apache-2.0).
