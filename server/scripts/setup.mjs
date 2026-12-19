@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import readline from "node:readline/promises";
@@ -15,15 +15,22 @@ const TEMPLATE_TOML = join(SERVER_DIR, "wrangler.toml");
 const LOCAL_TOML = join(SERVER_DIR, "wrangler.local.toml");
 const DB_NAME = "yokai-sync-db";
 
+const LOCAL_WRANGLER_BIN = join(SERVER_DIR, "node_modules", "wrangler", "bin", "wrangler.js");
+
 function runWrangler(args, { allowFail = false, capture = true } = {}) {
-  const isWin = process.platform === "win32";
-  const bin = isWin ? "npx.cmd" : "npx";
-  const result = spawnSync(bin, ["wrangler", ...args], {
-    cwd: SERVER_DIR,
-    encoding: "utf8",
-    stdio: capture ? "pipe" : "inherit",
-    shell: isWin,
-  });
+  const result = existsSync(LOCAL_WRANGLER_BIN)
+    ? spawnSync(process.execPath, [LOCAL_WRANGLER_BIN, ...args], {
+        cwd: SERVER_DIR,
+        encoding: "utf8",
+        stdio: capture ? "pipe" : "inherit",
+        shell: false,
+      })
+    : spawnSync(process.platform === "win32" ? "npx.cmd" : "npx", ["wrangler", ...args], {
+        cwd: SERVER_DIR,
+        encoding: "utf8",
+        stdio: capture ? "pipe" : "inherit",
+        shell: process.platform === "win32",
+      });
   if (result.status !== 0 && !allowFail) {
     if (capture) {
       if (result.stdout) console.error(result.stdout);
@@ -83,8 +90,14 @@ function createDeviceRecord(label) {
   const deviceId = `dev_${randomBytes(8).toString("hex")}`;
   const token = randomBytes(32).toString("base64url");
   const keyHash = createHash("sha256").update(token, "utf8").digest("hex");
-  const sql = `INSERT INTO devices (device_id, name, key_hash, created_at) VALUES ('${deviceId}', '${label.replace(/'/g, "''")}', '${keyHash}', ${Date.now()});`;
-  runWrangler(["d1", "execute", DB_NAME, "--remote", "--config", LOCAL_TOML, "--command", sql]);
+  const sql = `INSERT INTO devices (device_id, name, key_hash, created_at) VALUES ('${deviceId}', '${label.replace(/'/g, "''")}', '${keyHash}', ${Date.now()});\n`;
+  const tempSqlFile = join(tmpdir(), `doppel-device-${deviceId}.sql`);
+  writeFileSync(tempSqlFile, sql, "utf8");
+  try {
+    runWrangler(["d1", "execute", DB_NAME, "--remote", "--yes", "--config", LOCAL_TOML, "--file", tempSqlFile]);
+  } finally {
+    rmSync(tempSqlFile, { force: true });
+  }
   return { deviceId, label, token };
 }
 
@@ -108,7 +121,7 @@ async function main() {
   writeLocalWranglerConfig(databaseId);
 
   console.log("Applying D1 schema (--remote)...");
-  runWrangler(["d1", "execute", DB_NAME, "--remote", "--config", LOCAL_TOML, "--file=./schema.sql"], {
+  runWrangler(["d1", "execute", DB_NAME, "--remote", "--yes", "--config", LOCAL_TOML, "--file=./schema.sql"], {
     capture: false,
   });
 
