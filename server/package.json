@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "setup": "node scripts/setup.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
@@ -14,6 +15,8 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260401.0",
+    "@types/qrcode-terminal": "^0.12.2",
+    "qrcode-terminal": "^0.12.0",
     "typescript": "^5.8.2",
     "vitest": "^3.1.1",
     "wrangler": "^4.10.0"

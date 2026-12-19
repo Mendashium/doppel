@@ -1,9 +1,9 @@
-name = "yokai-win-sync"
+name = "doppel-sync"
 main = "src/index.ts"
 compatibility_date = "2025-12-01"
 
-# Create with: npx wrangler d1 create yokai-sync-db
-# Then replace placeholder database_id below with your own D1 database UUID before deploying.
+# Do NOT commit your real database_id here.
+# Run `npm run setup` (which writes a gitignored wrangler.local.toml) or copy this file to wrangler.local.toml.
 [[d1_databases]]
 binding = "DB"
 database_name = "yokai-sync-db"
