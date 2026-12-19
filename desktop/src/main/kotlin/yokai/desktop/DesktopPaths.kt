@@ -41,7 +41,12 @@ data class DesktopPaths(
                 else -> {
                     val localAppData = System.getenv("LOCALAPPDATA")
                         ?: Paths.get(System.getProperty("user.home"), "AppData", "Local").toString()
-                    Paths.get(localAppData, "YokaiWin").toAbsolutePath()
+                    val doppelDir = Paths.get(localAppData, "Doppel").toAbsolutePath()
+                    val legacyDir = Paths.get(localAppData, "YokaiWin").toAbsolutePath()
+                    if (!Files.exists(doppelDir) && Files.exists(legacyDir)) {
+                        runCatching { Files.move(legacyDir, doppelDir) }
+                    }
+                    if (Files.exists(doppelDir) || !Files.exists(legacyDir)) doppelDir else legacyDir
                 }
             }
             val devCefDir = if (devBuildDir != null && Files.exists(Paths.get("build", "jcef", "release"))) {

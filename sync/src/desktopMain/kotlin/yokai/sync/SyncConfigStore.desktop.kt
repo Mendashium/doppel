@@ -35,12 +35,17 @@ actual class SyncConfigStore(
     companion object {
         fun defaultDesktopConfigFile(): Path {
             val appData = System.getenv("APPDATA")?.takeIf { it.isNotBlank() }
-            val baseDir = if (appData != null) {
-                Path.of(appData, "YokaiWin")
+            val doppelFile = if (appData != null) {
+                Path.of(appData, "Doppel", "sync-config.json")
             } else {
-                Path.of(System.getProperty("user.home"), ".config", "yokai-win")
+                Path.of(System.getProperty("user.home"), ".config", "doppel", "sync-config.json")
             }
-            return baseDir.resolve("sync-config.json")
+            val legacyFile = if (appData != null) {
+                Path.of(appData, "YokaiWin", "sync-config.json")
+            } else {
+                Path.of(System.getProperty("user.home"), ".config", "yokai-win", "sync-config.json")
+            }
+            return if (!doppelFile.exists() && legacyFile.exists()) legacyFile else doppelFile
         }
     }
 }

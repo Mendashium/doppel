@@ -135,12 +135,13 @@ val jpackageModules = listOf(
 
 val packageAppImage by tasks.registering(Exec::class) {
     group = "distribution"
-    description = "Packages YokaiWin as a standalone Windows .exe app-image with bundled JDK 21 runtime"
+    description = "Packages Doppel as a standalone Windows .exe app-image with bundled JDK 21 runtime"
     dependsOn(prepareJpackageInput)
 
     val jpackageExe = file("${System.getProperty("java.home")}/bin/jpackage.exe")
-    val appImageOut = jpackageDestDir.get().dir("YokaiWin").asFile
+    val appImageOut = jpackageDestDir.get().dir("Doppel").asFile
     val mainJarName = tasks.jar.get().archiveFileName.get()
+    val iconFile = file("src/main/resources/doppel.ico")
 
     doFirst {
         if (appImageOut.exists()) {
@@ -152,9 +153,10 @@ val packageAppImage by tasks.registering(Exec::class) {
     executable = jpackageExe.absolutePath
     args(
         "--type", "app-image",
-        "--name", "YokaiWin",
-        "--app-version", "0.2.0",
+        "--name", "Doppel",
+        "--app-version", "1.0.0",
         "--vendor", "Mendashium",
+        "--icon", iconFile.absolutePath,
         "--input", jpackageInputDir.get().asFile.absolutePath,
         "--dest", jpackageDestDir.get().asFile.absolutePath,
         "--main-jar", mainJarName,
@@ -170,26 +172,41 @@ val packageAppImage by tasks.registering(Exec::class) {
 
 val packageExe by tasks.registering(Exec::class) {
     group = "distribution"
-    description = "Packages a single-file Windows .exe installer via jpackage (requires WiX Toolset installed)"
+    description = "Packages a single-file Doppel Windows setup .exe installer via jpackage + WiX"
     dependsOn(prepareJpackageInput)
 
     val jpackageExe = file("${System.getProperty("java.home")}/bin/jpackage.exe")
     val mainJarName = tasks.jar.get().archiveFileName.get()
+    val iconFile = file("src/main/resources/doppel.ico")
+
+    val existingPath = System.getenv("PATH").orEmpty()
+    val wixDir = file("D:/wix")
+    if (wixDir.isDirectory && !existingPath.contains(wixDir.absolutePath, ignoreCase = true)) {
+        environment("PATH", "${wixDir.absolutePath};$existingPath")
+    }
 
     doFirst {
         jpackageDestDir.get().asFile.mkdirs()
+        jpackageDestDir.get().asFile.listFiles { _, name ->
+            name.endsWith(".exe", ignoreCase = true)
+        }?.forEach { it.delete() }
     }
 
     executable = jpackageExe.absolutePath
     args(
         "--type", "exe",
-        "--name", "YokaiWin",
-        "--app-version", "0.2.0",
+        "--name", "Doppel",
+        "--app-version", "1.0.0",
         "--vendor", "Mendashium",
+        "--description", "Doppel — Cross-platform Manga Reader with Sync",
+        "--icon", iconFile.absolutePath,
+        "--win-upgrade-uuid", "8b5b9e84-7f2b-4d4a-9f1a-6c5e2c1a9d01",
         "--win-per-user-install",
         "--win-dir-chooser",
         "--win-menu",
+        "--win-menu-group", "Doppel",
         "--win-shortcut",
+        "--win-shortcut-prompt",
         "--input", jpackageInputDir.get().asFile.absolutePath,
         "--dest", jpackageDestDir.get().asFile.absolutePath,
         "--main-jar", mainJarName,

@@ -106,7 +106,7 @@ fun SettingsScreen(
             Column {
                 Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    "Desktop preferences for YokaiWin (modeled after Yokai Android)",
+                    "Desktop preferences for Doppel (modeled after Yokai Android)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -148,7 +148,7 @@ fun SettingsScreen(
                 )
                 SettingSwitchRow(
                     title = "Confirm before closing window",
-                    subtitle = "Ask confirmation before exiting YokaiWin",
+                    subtitle = "Ask confirmation before exiting Doppel",
                     checked = confirmExit,
                     onCheckedChange = { appPrefs.confirmExit.set(it) },
                 )
@@ -191,7 +191,7 @@ fun SettingsScreen(
                 )
                 SettingSwitchRow(
                     title = "Update library on startup",
-                    subtitle = "Refresh favorite series metadata and chapters when opening YokaiWin",
+                    subtitle = "Refresh favorite series metadata and chapters when opening Doppel",
                     checked = updateOnStartup,
                     onCheckedChange = { appPrefs.updateLibraryOnStartup.set(it) },
                 )
@@ -365,9 +365,9 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsSectionCard("About YokaiWin") {
+            SettingsSectionCard("About Doppel") {
                 Text(
-                    "Personal Windows + Android Yokai with Cloudflare D1 sync. Built on Yokai (null2264) and Suwayomi-Server AndroidCompat.",
+                    "Doppel v1.0.0 — Personal Windows + Android manga reader with Cloudflare D1 sync. Built on Yokai (null2264) and Suwayomi-Server AndroidCompat.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

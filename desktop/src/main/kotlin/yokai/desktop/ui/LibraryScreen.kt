@@ -26,11 +26,13 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +51,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,9 +105,12 @@ fun LibraryScreen(
             .mapValues { (_, ids) -> ids.toSet() }
     }
 
+    val scope = rememberCoroutineScope()
+    val searchFocusRequester = remember { FocusRequester() }
     var filterQuery by remember { mutableStateOf("") }
     var selectedCategoryFilter by remember { mutableStateOf(FILTER_ALL) }
     var showManageCategories by remember { mutableStateOf(false) }
+    var isUpdatingLibrary by remember { mutableStateOf(false) }
 
     val filtered = remember(
         libraryMangas,
@@ -139,7 +152,29 @@ fun LibraryScreen(
         matching.sortedWith(if (sortAsc) baseComparator else baseComparator.reversed())
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when {
+                    ev.isCtrlPressed && ev.key == Key.F -> {
+                        runCatching { searchFocusRequester.requestFocus() }
+                        true
+                    }
+                    ev.key == Key.F5 && !isUpdatingLibrary -> {
+                        isUpdatingLibrary = true
+                        scope.launch {
+                            runCatching { container.refreshLibraryFromSources() }
+                            isUpdatingLibrary = false
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -148,7 +183,7 @@ fun LibraryScreen(
             Column {
                 Text("Library", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    "${libraryMangas.size} saved series",
+                    "${libraryMangas.size} saved series  •  Shortcuts: Ctrl+F filter, F5 refresh, Ctrl+1..5 tabs",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -157,6 +192,24 @@ fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                OutlinedButton(
+                    enabled = !isUpdatingLibrary && libraryMangas.isNotEmpty(),
+                    onClick = {
+                        isUpdatingLibrary = true
+                        scope.launch {
+                            runCatching { container.refreshLibraryFromSources() }
+                            isUpdatingLibrary = false
+                        }
+                    },
+                ) {
+                    if (isUpdatingLibrary) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.width(16.dp).height(16.dp))
+                    } else {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text("Update")
+                }
                 OutlinedButton(onClick = { showManageCategories = true }) {
                     Icon(Icons.Outlined.Category, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
@@ -165,10 +218,10 @@ fun LibraryScreen(
                 OutlinedTextField(
                     value = filterQuery,
                     onValueChange = { filterQuery = it },
-                    placeholder = { Text("Filter library...") },
+                    placeholder = { Text("Filter library (Ctrl+F)...") },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     singleLine = true,
-                    modifier = Modifier.width(260.dp),
+                    modifier = Modifier.width(260.dp).focusRequester(searchFocusRequester),
                 )
             }
         }

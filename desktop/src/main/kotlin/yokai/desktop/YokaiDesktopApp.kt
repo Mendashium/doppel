@@ -42,6 +42,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -50,6 +59,7 @@ import androidx.compose.ui.window.application
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
 import kotlin.system.exitProcess
+import org.jetbrains.skia.Image as SkiaImage
 import yokai.desktop.downloads.DownloadTaskStatus
 import yokai.desktop.ui.BrowseSourceScreen
 import yokai.desktop.ui.DownloadsScreen
@@ -65,6 +75,7 @@ fun main() = application {
     val container = remember { DesktopAppContainer() }
     val windowState = remember { WindowState(size = DpSize(1240.dp, 820.dp)) }
     var showConfirmExit by remember { mutableStateOf(false) }
+    val appIcon = remember { loadAppWindowIcon() }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -87,7 +98,8 @@ fun main() = application {
             }
         },
         state = windowState,
-        title = "YokaiWin",
+        title = "Doppel",
+        icon = appIcon,
     ) {
         DisposableEffect(window) {
             var lastFocusSyncAt = 0L
@@ -109,7 +121,7 @@ fun main() = application {
         if (showConfirmExit) {
             AlertDialog(
                 onDismissRequest = { showConfirmExit = false },
-                title = { Text("Exit YokaiWin?") },
+                title = { Text("Exit Doppel?") },
                 text = { Text("Any active downloads will pause until next launch.") },
                 confirmButton = {
                     Button(onClick = { exitNow() }) { Text("Exit") }
@@ -162,7 +174,46 @@ private fun YokaiDesktopRoot(container: DesktopAppContainer) {
     }
 
     MaterialTheme(colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()) {
-        Surface(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyDown || currentRoute is DesktopRoute.Reader) {
+                        return@onPreviewKeyEvent false
+                    }
+                    when {
+                        ev.key == Key.Escape && showSyncDialog -> {
+                            showSyncDialog = false
+                            true
+                        }
+                        ev.key == Key.Escape && backStack.size > 1 -> {
+                            popRoute()
+                            true
+                        }
+                        ev.isCtrlPressed && ev.key == Key.One -> {
+                            navigateToTab(DesktopRoute.Library)
+                            true
+                        }
+                        ev.isCtrlPressed && ev.key == Key.Two -> {
+                            navigateToTab(DesktopRoute.Sources)
+                            true
+                        }
+                        ev.isCtrlPressed && ev.key == Key.Three -> {
+                            navigateToTab(DesktopRoute.Extensions)
+                            true
+                        }
+                        ev.isCtrlPressed && ev.key == Key.Four -> {
+                            navigateToTab(DesktopRoute.Downloads)
+                            true
+                        }
+                        ev.isCtrlPressed && (ev.key == Key.Five || ev.key == Key.Comma) -> {
+                            navigateToTab(DesktopRoute.Settings)
+                            true
+                        }
+                        else -> false
+                    }
+                },
+        ) {
             if (currentRoute is DesktopRoute.Reader) {
                 ReaderScreen(
                     container = container,
@@ -321,3 +372,11 @@ private fun YokaiDesktopRoot(container: DesktopAppContainer) {
         )
     }
 }
+
+private fun loadAppWindowIcon(): Painter? = runCatching {
+    val stream = Thread.currentThread().contextClassLoader?.getResourceAsStream("doppel.png")
+        ?: ClassLoader.getSystemResourceAsStream("doppel.png")
+        ?: return null
+    val bytes = stream.use { it.readBytes() }
+    BitmapPainter(SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap())
+}.getOrNull()
