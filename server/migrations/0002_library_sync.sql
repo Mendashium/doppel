@@ -1,6 +1,3 @@
--- Additive Stage 4 migration for library entries, permanent-ID categories, and conflict log.
--- Safe to run against an existing D1 database containing Stage 3 progress tables.
-
 CREATE TABLE IF NOT EXISTS library_entries (
   source_id INTEGER NOT NULL,
   manga_url TEXT NOT NULL,

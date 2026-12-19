@@ -5,10 +5,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import kotlin.io.path.div
 
-/**
- * Resolves writable storage paths on Windows.
- * Uses `build/stage2-data` on D: during Gradle development, and `%LOCALAPPDATA%\YokaiWin` when packaged.
- */
+/** Resolves writable storage paths on Windows. */
 data class DesktopPaths(
     val rootDir: Path,
     val androidCompatRoot: Path,

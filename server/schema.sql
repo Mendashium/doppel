@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS conflict_log (
   resolved_at INTEGER NOT NULL
 );
 
--- Stage 4: Library entries (additions, removal markers, assigned permanent category IDs)
+-- Library entries (additions, removal markers, assigned permanent category IDs)
 
 CREATE TABLE IF NOT EXISTS library_entries (
   source_id INTEGER NOT NULL,

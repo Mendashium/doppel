@@ -2,8 +2,6 @@ name = "doppel-sync"
 main = "src/index.ts"
 compatibility_date = "2025-12-01"
 
-# Do NOT commit your real database_id here.
-# Run `npm run setup` (which writes a gitignored wrangler.local.toml) or copy this file to wrangler.local.toml.
 [[d1_databases]]
 binding = "DB"
 database_name = "yokai-sync-db"

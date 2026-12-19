@@ -27,7 +27,7 @@ class Stage4LibrarySyncTest {
         val syncDb = tempRoot.resolve("yokai-sync.db")
 
         try {
-            // Seed a Stage 3 schema DB (without category / manga_category tables) and user_version = 0.
+            // Seed a legacy progress-only DB (without category / manga_category tables) and user_version = 0.
             DriverManager.getConnection("jdbc:sqlite:${desktopDb.toAbsolutePath()}").use { conn ->
                 conn.createStatement().use { st ->
                     st.execute(
