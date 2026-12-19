@@ -1,8 +1,8 @@
-import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin
-import com.google.gms.googleservices.GoogleServicesPlugin
+import java.io.FileInputStream
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
@@ -12,13 +12,6 @@ plugins {
     alias(kotlinx.plugins.parcelize)
     alias(libs.plugins.aboutlibraries)
     alias(libs.plugins.aboutlibraries.android)
-    alias(libs.plugins.firebase.crashlytics) apply false
-    alias(libs.plugins.google.services) apply false
-}
-
-if (gradle.startParameter.taskRequests.toString().contains("standard", true)) {
-    apply<CrashlyticsPlugin>()
-    apply<GoogleServicesPlugin>()
 }
 
 fun runCommand(command: String): String {
@@ -49,7 +42,7 @@ val supportedAbis = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 
 android {
     defaultConfig {
-        applicationId = "eu.kanade.tachiyomi"
+        applicationId = "com.mendashium.doppel"
         versionCode = 162
         versionName = _versionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -81,13 +74,31 @@ android {
         }
     }
 
+    signingConfigs {
+        val ksPropsFile = rootProject.file("keystore/keystore.properties")
+        if (ksPropsFile.exists()) {
+            create("release") {
+                val props = Properties().apply {
+                    ksPropsFile.readText().trimStart('\uFEFF').reader().use { load(it) }
+                }
+                val storePath = props.getProperty("storeFile")?.trim()
+                if (!storePath.isNullOrBlank()) {
+                    storeFile = rootProject.file(storePath)
+                    storePassword = props.getProperty("storePassword")?.trim()
+                    keyAlias = props.getProperty("keyAlias")?.trim()
+                    keyPassword = props.getProperty("keyPassword")?.trim()
+                }
+            }
+        }
+    }
+
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".debugYokai"
+            applicationIdSuffix = ".debug"
             versionNameSuffix = "-d${commitCount}"
         }
         getByName("release") {
-            applicationIdSuffix = ".yokai"
+            signingConfig = signingConfigs.findByName("release")
             isShrinkResources = true
             isMinifyEnabled = true
             proguardFiles("proguard-android-optimize.txt", "proguard-rules.pro")
@@ -126,7 +137,7 @@ android {
 
     productFlavors {
         create("standard") {
-            buildConfigField("Boolean", "INCLUDE_UPDATER", "true")
+            buildConfigField("Boolean", "INCLUDE_UPDATER", "false")
             dimension = "default"
         }
         create("dev") {
@@ -169,10 +180,8 @@ dependencies {
     // Android X libraries
     implementation(androidx.bundles.androidx)
 
-    implementation(platform(libs.firebase))
-
-    implementation(libs.firebase.analytics)
-    implementation(libs.firebase.crashlytics)
+    // Embedded QR pairing scanner for Cloudflare sync setup
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // ReactiveX
     implementation(libs.rxandroid)

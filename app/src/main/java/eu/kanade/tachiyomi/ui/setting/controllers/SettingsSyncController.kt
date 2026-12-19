@@ -1,9 +1,15 @@
 package eu.kanade.tachiyomi.ui.setting.controllers
 
+import android.app.Activity
+import android.content.Intent
 import android.text.InputType
 import android.widget.EditText
+import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.zxing.client.android.Intents
+import com.journeyapps.barcodescanner.CaptureActivity
 import eu.kanade.tachiyomi.ui.setting.SettingsLegacyController
 import eu.kanade.tachiyomi.ui.setting.onChange
 import eu.kanade.tachiyomi.ui.setting.onClick
@@ -18,19 +24,31 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import yokai.sync.android.AndroidSyncManager
 
 class SettingsSyncController : SettingsLegacyController() {
 
+    private var enabledSwitchPref: SwitchPreferenceCompat? = null
+    private var serverUrlPref: Preference? = null
+    private var tokenPref: Preference? = null
+
+    @Serializable
+    private data class QrPairingPayload(
+        val url: String = "",
+        val token: String = "",
+    )
+
     override fun setupPreferenceScreen(screen: PreferenceScreen) = screen.apply {
-        title = "Progress Sync"
+        title = "Progress & Library Sync"
 
         val currentConfig = AndroidSyncManager.loadConfig()
 
-        switchPreference {
+        enabledSwitchPref = switchPreference {
             key = "yokai_sync_enabled_display"
-            title = "Enable Progress Sync"
-            summary = "Sync read status, bookmarks, page number, and long-strip position with Windows"
+            title = "Enable Sync"
+            summary = "Sync library, categories, read status, bookmarks, and long-strip position"
             isPersistent = false
             isChecked = currentConfig.enabled
             onChange { newValue ->
@@ -42,6 +60,21 @@ class SettingsSyncController : SettingsLegacyController() {
         }
 
         preference {
+            key = "yokai_sync_scan_qr_action"
+            title = "Scan Pairing QR Code"
+            summary = "Scan the QR code printed by server/scripts/setup.mjs"
+            isPersistent = false
+            onClick {
+                val ctx = activity ?: return@onClick
+                val intent = Intent(ctx, CaptureActivity::class.java).apply {
+                    putExtra(Intents.Scan.PROMPT_MESSAGE, "Point camera at the Doppel Sync QR code")
+                    putExtra(Intents.Scan.BEEP_ENABLED, false)
+                }
+                startActivityForResult(intent, REQUEST_CODE_QR_PAIRING)
+            }
+        }
+
+        serverUrlPref = preference {
             key = "yokai_sync_server_url_display"
             title = "Sync Worker URL"
             summary = currentConfig.serverUrl.ifBlank { "Not configured (e.g. https://...workers.dev)" }
@@ -60,14 +93,14 @@ class SettingsSyncController : SettingsLegacyController() {
                         val url = input.text.toString().trim()
                         val updated = AndroidSyncManager.loadConfig().copy(serverUrl = url)
                         AndroidSyncManager.saveConfigAndSync(updated)
-                        summary = url.ifBlank { "Not configured" }
+                        refreshSummaryFields()
                     }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show()
             }
         }
 
-        preference {
+        tokenPref = preference {
             key = "yokai_sync_token_display"
             title = "Device Bearer Key"
             summary = if (currentConfig.bearerToken.isNotBlank()) "Configured (stored privately on device)" else "Tap to paste device key"
@@ -76,7 +109,7 @@ class SettingsSyncController : SettingsLegacyController() {
                 val ctx = activity ?: return@onClick
                 val input = EditText(ctx).apply {
                     setText(AndroidSyncManager.loadConfig().bearerToken)
-                    hint = "Paste key from register-device.mjs"
+                    hint = "Paste key from setup.mjs or register-device.mjs"
                     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 }
                 MaterialAlertDialogBuilder(ctx)
@@ -87,7 +120,7 @@ class SettingsSyncController : SettingsLegacyController() {
                         val token = input.text.toString().trim()
                         val updated = AndroidSyncManager.loadConfig().copy(bearerToken = token)
                         AndroidSyncManager.saveConfigAndSync(updated)
-                        summary = if (token.isNotBlank()) "Configured (stored privately on device)" else "Not configured"
+                        refreshSummaryFields()
                     }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show()
@@ -142,5 +175,46 @@ class SettingsSyncController : SettingsLegacyController() {
                 }
             }
         }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CODE_QR_PAIRING || resultCode != Activity.RESULT_OK) return
+        val raw = data?.getStringExtra(Intents.Scan.RESULT)?.trim() ?: return
+
+        val parsed = runCatching {
+            pairingJson.decodeFromString(QrPairingPayload.serializer(), raw)
+        }.getOrNull()
+
+        if (parsed == null || parsed.url.isBlank() || parsed.token.isBlank()) {
+            activity?.toast("Invalid Doppel pairing QR code")
+            return
+        }
+
+        val updated = AndroidSyncManager.loadConfig().copy(
+            serverUrl = parsed.url.trim(),
+            bearerToken = parsed.token.trim(),
+            enabled = true,
+        )
+        AndroidSyncManager.saveConfigAndSync(updated)
+        refreshSummaryFields()
+        activity?.toast("Paired with ${parsed.url} and started sync")
+    }
+
+    private fun refreshSummaryFields() {
+        val cfg = AndroidSyncManager.loadConfig()
+        enabledSwitchPref?.isChecked = cfg.enabled
+        serverUrlPref?.summary = cfg.serverUrl.ifBlank { "Not configured (e.g. https://...workers.dev)" }
+        tokenPref?.summary = if (cfg.bearerToken.isNotBlank()) {
+            "Configured (stored privately on device)"
+        } else {
+            "Tap to paste device key"
+        }
+    }
+
+    private companion object {
+        const val REQUEST_CODE_QR_PAIRING = 49374
+        val pairingJson = Json { ignoreUnknownKeys = true }
     }
 }

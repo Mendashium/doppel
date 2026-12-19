@@ -36,8 +36,6 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import coil3.util.DebugLogger
-import com.google.firebase.crashlytics.ktx.crashlytics
-import com.google.firebase.ktx.Firebase
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.appwidget.TachiyomiWidgetManager
 import eu.kanade.tachiyomi.core.preference.Preference
@@ -130,11 +128,7 @@ open class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.F
 
         basePreferences.crashReport().changes()
             .onEach {
-                try {
-                    Firebase.crashlytics.setCrashlyticsCollectionEnabled(it)
-                } catch (e: Exception) {
-                    // Probably already enabled/disabled
-                }
+                // Analytics & Firebase crash reporting disabled in personal Doppel builds.
             }
             .launchIn(scope)
 
