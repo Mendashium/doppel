@@ -111,7 +111,6 @@ End users do not need any of these tools—download the prebuilt installers abov
 
 * **[null2264/yokai](https://github.com/null2264/yokai)** — upstream Android codebase (Apache-2.0).
 * **[Suwayomi-Server](https://github.com/Suwayomi/Suwayomi-Server)** — `androidcompat` design & implementation patterns allowing Android extensions to run on JVM Desktop (Apache-2.0 / MPL-2.0 notices preserved in `androidcompat/`).
-* **[Keiyoushi Extensions](https://github.com/keiyoushi/extensions)** — repository protobuf index compatibility.
 * **[ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded)** — embedded QR pairing scanner (Apache-2.0).
 
 ### Disclaimer

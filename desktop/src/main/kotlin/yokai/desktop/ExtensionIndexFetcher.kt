@@ -15,7 +15,7 @@ import okio.buffer
 import okio.gzip
 
 @Serializable
-data class KeiyoushiIndexDto(
+data class ExtensionIndexDto(
     @ProtoNumber(1) val name: String = "",
     @ProtoNumber(2) val badgeLabel: String = "",
     @ProtoNumber(3) val signingKey: String = "",
@@ -77,20 +77,20 @@ data class KeiyoushiIndexDto(
 }
 
 @OptIn(ExperimentalSerializationApi::class)
-class KeiyoushiIndexFetcher(
+class ExtensionIndexFetcher(
     private val network: NetworkHelper,
     private val protoBuf: ProtoBuf,
 ) {
-    suspend fun fetchIndex(indexUrl: String): List<KeiyoushiIndexDto.ExtensionEntry> {
+    suspend fun fetchIndex(indexUrl: String): List<ExtensionIndexDto.ExtensionEntry> {
         val response = network.client.newCall(GET(indexUrl)).awaitSuccess()
         val bytes = response.body.source().decompressIfGzipped().use { it.readByteArray() }
-        return protoBuf.decodeFromByteArray<KeiyoushiIndexDto>(bytes)
+        return protoBuf.decodeFromByteArray<ExtensionIndexDto>(bytes)
             .extensionList
             ?.extensions
             .orEmpty()
     }
 
-    fun resolveApkUrl(repoRootUrl: String, entry: KeiyoushiIndexDto.ExtensionEntry): String {
+    fun resolveApkUrl(repoRootUrl: String, entry: ExtensionIndexDto.ExtensionEntry): String {
         val rawUrl = entry.resources?.apkUrl.orEmpty()
         require(rawUrl.isNotBlank()) { "Missing apkUrl for ${entry.packageName}" }
         return if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {

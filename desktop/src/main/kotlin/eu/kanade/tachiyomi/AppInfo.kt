@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi
 
 /**
- * Used by Tachiyomi/Mihon/Keiyoushi extensions (mirrors app/src/main/java/eu/kanade/tachiyomi/AppInfo.kt).
+ * Used by Tachiyomi/Mihon extensions (mirrors app/src/main/java/eu/kanade/tachiyomi/AppInfo.kt).
  */
 object AppInfo {
     fun getVersionCode(): Int = 162

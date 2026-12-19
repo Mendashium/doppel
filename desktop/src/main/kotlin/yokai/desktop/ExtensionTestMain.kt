@@ -27,9 +27,6 @@ import xyz.nulldev.androidcompat.AndroidCompatInitializer
 import xyz.nulldev.androidcompat.androidCompatModule
 import xyz.nulldev.androidcompat.io.AndroidFiles
 
-private const val DEFAULT_INDEX_URL = "https://github.com/keiyoushi/extensions/raw/repo/index.pb"
-private const val DEFAULT_REPO_ROOT = "https://github.com/keiyoushi/extensions/raw/repo"
-
 class DesktopApplication : Application()
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -82,11 +79,16 @@ fun main(args: Array<String>) {
         val protoBuf = koin.get<ProtoBuf>()
         val androidFiles = koin.get<AndroidFiles>()
 
-        val indexFetcher = KeiyoushiIndexFetcher(network, protoBuf)
+        val indexUrl = parseRepoUrl(args)
+            ?: System.getenv("DOPPEL_TEST_REPO")?.takeIf { it.isNotBlank() }
+            ?: error("Pass --repo <index.pb URL> (or set DOPPEL_TEST_REPO)")
+        val repoRoot = normalizeRepoRoot(indexUrl)
+
+        val indexFetcher = ExtensionIndexFetcher(network, protoBuf)
         val loader = DesktopExtensionLoader(androidFiles, network)
 
-        println("Fetching Keiyoushi index from $DEFAULT_INDEX_URL ...")
-        val index = indexFetcher.fetchIndex(DEFAULT_INDEX_URL)
+        println("Fetching extension index from $indexUrl ...")
+        val index = indexFetcher.fetchIndex(indexUrl)
         println("Loaded ${index.size} extensions from index.pb")
 
         if (args.contains("--list")) {
@@ -119,7 +121,7 @@ fun main(args: Array<String>) {
             }
 
             try {
-                val apkUrl = indexFetcher.resolveApkUrl(DEFAULT_REPO_ROOT, entry)
+                val apkUrl = indexFetcher.resolveApkUrl(repoRoot, entry)
                 val loaded = loader.downloadAndLoad(pkgName, apkUrl)
                 println("  Loaded extension: ${loaded.name} v${loaded.versionName} (lib ${loaded.libVersion}), ${loaded.sources.size} source(s)")
 
@@ -201,9 +203,31 @@ fun main(args: Array<String>) {
 
 private data class TestTarget(val label: String, val pkgName: String, val query: String)
 
+private fun parseRepoUrl(args: Array<String>): String? {
+    var i = 0
+    while (i < args.size) {
+        if (args[i] == "--repo" && i + 1 < args.size) {
+            return args[i + 1].trim()
+        }
+        i++
+    }
+    return null
+}
+
+private fun normalizeRepoRoot(url: String): String {
+    val trimmed = url.trim().trimEnd('/')
+    return when {
+        trimmed.endsWith("/index.pb", ignoreCase = true) -> trimmed.dropLast("/index.pb".length)
+        trimmed.endsWith("/index.min.json", ignoreCase = true) -> trimmed.dropLast("/index.min.json".length)
+        trimmed.endsWith("/index.json", ignoreCase = true) -> trimmed.dropLast("/index.json".length)
+        trimmed.endsWith("/repo.json", ignoreCase = true) -> trimmed.dropLast("/repo.json".length)
+        else -> trimmed
+    }
+}
+
 private fun parseTargets(
     args: Array<String>,
-    index: List<KeiyoushiIndexDto.ExtensionEntry>,
+    index: List<ExtensionIndexDto.ExtensionEntry>,
 ): List<TestTarget> {
     val custom = mutableListOf<TestTarget>()
     var i = 0

@@ -969,7 +969,7 @@ public class WebView extends AbsoluteLayout
     }
 
     // @UnsupportedAppUsage
-    // Here because Keiyoushi relies on it
+    // Here because some extensions rely on it
     private static WebViewFactoryProvider getFactory() {
         return new DummyWebViewFactoryProvider();
     }

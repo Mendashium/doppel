@@ -47,7 +47,7 @@ internal class ExtensionApi {
     ): List<Extension.Available> {
         val repoBaseUrl = repo.baseUrl
         return try {
-            // Prefer protobuf index (Keiyoushi stubbed index.min.json for outdated apps)
+            // Prefer protobuf index (some repos stub index.min.json for outdated apps)
             fetchProtobufExtensions(repoBaseUrl)
                 ?.takeIf { it.isNotEmpty() }
                 ?: fetchJsonExtensions(repoBaseUrl)

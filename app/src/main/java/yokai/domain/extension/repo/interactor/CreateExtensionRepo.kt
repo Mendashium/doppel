@@ -25,11 +25,11 @@ class CreateExtensionRepo(
     }
 
     /**
-     * Accepts Keiyoushi/Mihon repo URLs in any of these forms and returns the repo base URL:
-     * - `.../index.pb` (current Keiyoushi official URL)
+     * Accepts Mihon-compatible repo URLs in any of these forms and returns the repo base URL:
+     * - `.../index.pb` (protobuf repository index)
      * - `.../index.min.json` (legacy)
      * - `.../repo.json`
-     * - bare base URL (e.g. `https://raw.githubusercontent.com/keiyoushi/extensions/repo`)
+     * - bare base URL (e.g. `https://example.com/extensions/repo`)
      */
     private fun normalizeToBaseUrl(repoUrl: String): String? {
         val trimmed = repoUrl.trim()

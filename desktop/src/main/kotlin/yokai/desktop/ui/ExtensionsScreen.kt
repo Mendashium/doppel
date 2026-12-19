@@ -59,8 +59,6 @@ import yokai.desktop.extensions.InstallResult
 import yokai.desktop.extensions.SourcePrefUiItem
 import yokai.desktop.extensions.SourcePreferencesSupport
 
-private const val DEFAULT_KEIYOUSHI_REPO = "https://github.com/keiyoushi/extensions/raw/repo/index.pb"
-
 @Composable
 fun ExtensionsScreen(
     container: DesktopAppContainer,
@@ -142,7 +140,7 @@ fun ExtensionsScreen(
                     Text("Refresh")
                 }
                 Button(onClick = {
-                    repoInput = if (repos.isEmpty()) DEFAULT_KEIYOUSHI_REPO else ""
+                    repoInput = ""
                     showAddRepoDialog = true
                 }) {
                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -235,7 +233,7 @@ fun ExtensionsScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Click \"Add Repo\" to add a repository URL (for example Keiyoushi).",
+                    "Click \"Add Repo\" to add an extension repository URL (index.pb or index.min.json).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

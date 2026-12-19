@@ -28,8 +28,8 @@ import okio.buffer
 import okio.gzip
 import yokai.desktop.DesktopExtensionLoader
 import yokai.desktop.InspectedApk
-import yokai.desktop.KeiyoushiIndexDto
-import yokai.desktop.KeiyoushiIndexFetcher
+import yokai.desktop.ExtensionIndexDto
+import yokai.desktop.ExtensionIndexFetcher
 import yokai.desktop.LoadedExtension
 import yokai.desktop.data.DesktopRepository
 import yokai.desktop.db.Extension_repo
@@ -111,7 +111,7 @@ class DesktopRepoManager(
     private val loader: DesktopExtensionLoader,
     private val repository: DesktopRepository,
 ) {
-    private val indexFetcher = KeiyoushiIndexFetcher(network, protoBuf)
+    private val indexFetcher = ExtensionIndexFetcher(network, protoBuf)
     private val mutex = Mutex()
     private val loadedByPkg = ConcurrentHashMap<String, LoadedExtension>()
 
@@ -165,7 +165,7 @@ class DesktopRepoManager(
             runCatching {
                 val resp = network.client.newCall(GET(pbUrl)).awaitSuccess()
                 val bytes = resp.body.source().decompressIfGzipped().use { it.readByteArray() }
-                protoBuf.decodeFromByteArray<KeiyoushiIndexDto>(bytes)
+                protoBuf.decodeFromByteArray<ExtensionIndexDto>(bytes)
             }.getOrNull()
         } else {
             null
@@ -230,7 +230,7 @@ class DesktopRepoManager(
         val pbResult = runCatching {
             val resp = network.client.newCall(GET(pbUrl)).awaitSuccess()
             val bytes = resp.body.source().decompressIfGzipped().use { it.readByteArray() }
-            protoBuf.decodeFromByteArray<KeiyoushiIndexDto>(bytes)
+            protoBuf.decodeFromByteArray<ExtensionIndexDto>(bytes)
         }.getOrNull()
 
         if (pbResult != null && pbResult.extensionList != null) {
@@ -254,7 +254,7 @@ class DesktopRepoManager(
                     repoUrl = repo.base_url,
                     repoName = repo.name,
                     repoSigningKeyFingerprint = repoFp.lowercase(),
-                    isNsfw = ext.contentWarning == KeiyoushiIndexDto.ContentWarning.NSFW,
+                    isNsfw = ext.contentWarning == ExtensionIndexDto.ContentWarning.NSFW,
                 )
             }
         }

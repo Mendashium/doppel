@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.protobuf.ProtoNumber
 
 /**
- * Protobuf schema for Keiyoushi/Mihon `index.pb` extension repositories.
+ * Protobuf schema for `index.pb` extension repositories.
  * Field numbers must match the repo `Index` message.
  */
 @Serializable
