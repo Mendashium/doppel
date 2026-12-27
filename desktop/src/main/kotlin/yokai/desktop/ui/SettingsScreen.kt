@@ -367,7 +367,7 @@ fun SettingsScreen(
         item {
             SettingsSectionCard("About Doppel") {
                 Text(
-                    "Doppel v1.0.0 — Personal Windows + Android manga reader with Cloudflare D1 sync. Built on Yokai (null2264) and Suwayomi-Server AndroidCompat.",
+                    "Doppel v1.0.1 — Personal Windows + Android manga reader with Cloudflare D1 sync. Built on Yokai (null2264) and Suwayomi-Server AndroidCompat.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

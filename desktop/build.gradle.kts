@@ -154,7 +154,7 @@ val packageAppImage by tasks.registering(Exec::class) {
     args(
         "--type", "app-image",
         "--name", "Doppel",
-        "--app-version", "1.0.0",
+        "--app-version", "1.0.1",
         "--vendor", "Mendashium",
         "--icon", iconFile.absolutePath,
         "--input", jpackageInputDir.get().asFile.absolutePath,
@@ -196,7 +196,7 @@ val packageExe by tasks.registering(Exec::class) {
     args(
         "--type", "exe",
         "--name", "Doppel",
-        "--app-version", "1.0.0",
+        "--app-version", "1.0.1",
         "--vendor", "Mendashium",
         "--description", "Doppel — Cross-platform Manga Reader with Sync",
         "--icon", iconFile.absolutePath,
@@ -227,7 +227,7 @@ val packagePortableZip by tasks.registering(Zip::class) {
     from(jpackageDestDir.map { it.dir("Doppel") })
     into("Doppel")
     archiveBaseName.set("Doppel")
-    archiveVersion.set("1.0.0")
+    archiveVersion.set("1.0.1")
     archiveClassifier.set("windows-portable")
     destinationDirectory.set(jpackageDestDir)
 }

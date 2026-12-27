@@ -23,10 +23,10 @@ A personal cross-platform manga reader for Windows & Android with optional two-w
 
 | Platform | Download | Notes |
 | --- | --- | --- |
-| **Windows Installer** | [**Doppel-1.0.0-windows-setup.exe**](https://github.com/Mendashium/doppel/releases/latest/download/Doppel-1.0.0-windows-setup.exe) | Recommended one-click installer (Start Menu & Desktop shortcuts, no Java or tools required) |
-| **Windows Portable** | [**Doppel-1.0.0-windows-portable.zip**](https://github.com/Mendashium/doppel/releases/latest/download/Doppel-1.0.0-windows-portable.zip) | Extract and run `Doppel.exe` directly with no installation |
-| **Android (ARM64)** | [**Doppel-1.0.0-android-arm64-v8a.apk**](https://github.com/Mendashium/doppel/releases/latest/download/Doppel-1.0.0-android-arm64-v8a.apk) | Smaller APK for modern 64-bit Android phones |
-| **Android (Universal)** | [**Doppel-1.0.0-android-universal.apk**](https://github.com/Mendashium/doppel/releases/latest/download/Doppel-1.0.0-android-universal.apk) | Works on all Android 8.0+ devices |
+| **Windows Installer** | [**Doppel-1.0.1-windows-setup.exe**](https://github.com/Mendashium/doppel/releases/latest/download/Doppel-1.0.1-windows-setup.exe) | Recommended one-click installer (Start Menu & Desktop shortcuts, no Java or tools required) |
+| **Windows Portable** | [**Doppel-1.0.1-windows-portable.zip**](https://github.com/Mendashium/doppel/releases/latest/download/Doppel-1.0.1-windows-portable.zip) | Extract and run `Doppel.exe` directly with no installation |
+| **Android (ARM64)** | [**Doppel-1.0.1-android-arm64-v8a.apk**](https://github.com/Mendashium/doppel/releases/latest/download/Doppel-1.0.1-android-arm64-v8a.apk) | Smaller APK for modern 64-bit Android phones |
+| **Android (Universal)** | [**Doppel-1.0.1-android-universal.apk**](https://github.com/Mendashium/doppel/releases/latest/download/Doppel-1.0.1-android-universal.apk) | Works on all Android 8.0+ devices |
 
 *Requires Windows 10/11 (64-bit) or Android 8.0 or higher. No extra tools, Java, or SDKs needed.*
 
