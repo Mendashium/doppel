@@ -57,4 +57,10 @@ interface SyncLocalLibraryBridge {
         entry: RemoteLibraryEntry,
         mappedLocalCategoryIds: List<Long>,
     )
+
+    /**
+     * Invoked after a pull pass with incoming active library entries so the host app
+     * can lazily hydrate manga details/chapters from installed extensions.
+     */
+    suspend fun onRemoteLibrarySynced(entries: List<RemoteLibraryEntry>) {}
 }

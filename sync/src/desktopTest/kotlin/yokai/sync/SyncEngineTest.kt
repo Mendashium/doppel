@@ -175,9 +175,9 @@ class SyncEngineTest {
             )
             val phoneEngine = SyncEngine(phonePos, phoneCfg, transport, phoneBridge, nowMs = { clock++ })
 
-            // 1. Offline queuing on PC (12 distinct chapters to exercise batch size = 10)
+            // 1. Offline queuing on PC (27 distinct chapters to exercise batch size = 25)
             transport.failNextRequests = true
-            for (i in 1..12) {
+            for (i in 1..27) {
                 pcEngine.enqueueLocalChange(
                     sourceId = 1L,
                     mangaUrl = "/m/test",
@@ -202,14 +202,14 @@ class SyncEngineTest {
 
             val failedSync = pcEngine.syncNow()
             assertTrue(failedSync.isFailure)
-            assertEquals(13L, pcEngine.status.value.pendingOutboxCount)
+            assertEquals(28L, pcEngine.status.value.pendingOutboxCount)
 
-            // 2. Network returns -> PC flushes 13 changes in 2 batches (10 + 3)
+            // 2. Network returns -> PC flushes 28 changes in 2 batches (25 + 3)
             transport.failNextRequests = false
             val pcSuccess = pcEngine.syncNow()
             assertTrue(pcSuccess.isSuccess)
             assertEquals(0L, pcEngine.status.value.pendingOutboxCount)
-            assertEquals(listOf(10, 3), transport.pushedRequests.map { it.changes.size })
+            assertEquals(listOf(25, 3), transport.pushedRequests.map { it.changes.size })
 
             // 3. Phone syncs: /m/test applies immediately; /m/later is unknown locally so it stashes in pending
             val phoneSync = phoneEngine.syncNow()
@@ -307,6 +307,39 @@ class SyncEngineTest {
             assertEquals(0L, pcPushes[0].editedAt)
 
             pcPos.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resetLocalSyncStateClearsOutboxAndResetsCursors() = runBlocking {
+        val tempRoot = Files.createTempDirectory("yokai-reset-sync-test-")
+        try {
+            val pos = ChapterPositionStore(SyncDriverFactory(tempRoot.resolve("pc.db")).createDriver())
+            val cfg = SyncConfigStore(tempRoot.resolve("pc.json")).apply {
+                save(SyncConfig("https://sync.example", "pc-token", enabled = true))
+            }
+            val transport = InMemoryServerTransport()
+            val bridge = MemoryChapterBridge()
+            val engine = SyncEngine(pos, cfg, transport, bridge, nowMs = { 10_000L })
+
+            engine.enqueueLocalChange(1L, "/m/1", "/c/1", read = true, bookmark = false, pageNumber = 2, offsetFraction = 0.5f, editedAt = 10_000L)
+            assertTrue(engine.syncNow().isSuccess)
+            assertTrue(engine.status.value.lastSeq > 0L)
+
+            transport.failNextRequests = true
+            engine.enqueueLocalChange(1L, "/m/1", "/c/2", read = true, bookmark = false, pageNumber = 3, offsetFraction = 0.1f, editedAt = 11_000L)
+            assertTrue(engine.syncNow().isFailure)
+            assertEquals(1L, engine.status.value.pendingOutboxCount)
+
+            val reset = engine.resetLocalSyncState()
+            assertEquals(0L, reset.pendingOutboxCount)
+            assertEquals(0L, reset.lastSeq)
+            assertEquals(0L, reset.lastSyncAt)
+            assertEquals(null, reset.lastError)
+
+            pos.close()
         } finally {
             tempRoot.deleteRecursively()
         }

@@ -174,6 +174,30 @@ class SettingsSyncController : SettingsLegacyController() {
                     }
                 }
             }
+
+            preference {
+                key = "yokai_sync_reset_action"
+                title = "Reset Local Sync Queue"
+                summary = "Clear pending outbox and sync cursors (keeps library and reading progress)"
+                isPersistent = false
+                onClick {
+                    val ctx = activity ?: return@onClick
+                    MaterialAlertDialogBuilder(ctx)
+                        .setTitle("Reset local sync queue?")
+                        .setMessage("Clears queued changes and resets sync cursors so the next sync cleanly re-scans library entries. Your manga and reading progress stay untouched.")
+                        .setPositiveButton("Reset") { _, _ ->
+                            viewScope.launchIO {
+                                AndroidSyncManager.syncEngine.resetLocalSyncState()
+                                withUIContext {
+                                    renderStatus()
+                                    activity?.toast("Local sync queue reset")
+                                }
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+            }
         }
     }
 

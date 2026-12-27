@@ -1,6 +1,8 @@
 package yokai.sync
 
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -194,7 +196,10 @@ class SyncEngine(
 
                 if (needChapterFirstSync || needLibraryFirstSync) {
                     // Pull existing server changes first so remote states populate before pre-sync enqueue.
-                    pullLoop(config)
+                    val prePulled = pullLoop(config)
+                    if (prePulled.isNotEmpty()) {
+                        localLibraryBridge?.onRemoteLibrarySynced(prePulled)
+                    }
                 }
 
                 if (needLibraryFirstSync && localLibraryBridge != null) {
@@ -207,8 +212,17 @@ class SyncEngine(
                     q.markFirstSyncCompleted()
                 }
 
+                _status.value = _status.value.copy(pendingOutboxCount = countTotalOutbox())
+
                 pushLoop(config)
-                pullLoop(config)
+                val pulledLibrary = if (configStore.load().isConfigured) {
+                    pullLoop(config)
+                } else {
+                    emptyList()
+                }
+                if (pulledLibrary.isNotEmpty()) {
+                    localLibraryBridge?.onRemoteLibrarySynced(pulledLibrary)
+                }
             }
         }
 
@@ -224,6 +238,33 @@ class SyncEngine(
             )
             _status.value = updatedSnapshot
             result.map { updatedSnapshot }
+        }
+    }
+
+    /** Clears local outboxes, cached remote sync cursors, and resets first-sync flags without deleting manga/progress. */
+    suspend fun resetLocalSyncState(): SyncStatusSnapshot = syncMutex.withLock {
+        withContext(Dispatchers.IO) {
+            positionStore.db.transaction {
+                q.ensureSyncMeta()
+                q.clearAllProgressOutbox()
+                q.clearAllLibraryOutbox()
+                q.clearAllCategoryOutbox()
+                q.clearAllProgressRemoteState()
+                q.clearAllLibraryRemoteState()
+                q.clearAllCategoryRemoteState()
+                q.clearAllCategoryMap()
+                q.clearAllPendingProgress()
+                q.resetSyncMeta()
+            }
+            val updatedSnapshot = SyncStatusSnapshot(
+                pendingOutboxCount = 0L,
+                lastSyncAt = 0L,
+                lastSeq = 0L,
+                isSyncing = false,
+                lastError = null,
+            )
+            _status.value = updatedSnapshot
+            updatedSnapshot
         }
     }
 
@@ -316,6 +357,10 @@ class SyncEngine(
 
     private suspend fun pushLoop(config: SyncConfig) {
         while (true) {
+            coroutineContext.ensureActive()
+            val liveConfig = configStore.load()
+            if (!liveConfig.isConfigured) break
+
             var remainingBudget = MAX_PUSH_BATCH
             val catRows = q.selectCategoryOutboxBatch(remainingBudget.toLong()).executeAsList()
             remainingBudget -= catRows.size
@@ -547,14 +592,22 @@ class SyncEngine(
                     }
                 }
             }
+
+            _status.value = _status.value.copy(
+                pendingOutboxCount = countTotalOutbox(),
+            )
         }
     }
 
-    private suspend fun pullLoop(config: SyncConfig) {
+    private suspend fun pullLoop(config: SyncConfig): List<RemoteLibraryEntry> {
         val meta = q.getSyncMeta().executeAsOne()
         var afterSeq = meta.last_seq
+        val pulledLibraryEntries = mutableListOf<RemoteLibraryEntry>()
 
         while (true) {
+            coroutineContext.ensureActive()
+            if (!configStore.load().isConfigured) break
+
             val response = transport.pull(
                 serverUrl = config.serverUrl,
                 bearerToken = config.bearerToken,
@@ -601,26 +654,28 @@ class SyncEngine(
                 val hasUnsentLocal = q.selectLibraryOutboxEditedAt(lib.sourceId, lib.mangaUrl)
                     .executeAsOneOrNull() != null
                 if (!hasUnsentLocal) {
-                    applyRemoteLibrary(
-                        RemoteLibraryEntry(
-                            sourceId = lib.sourceId,
-                            mangaUrl = lib.mangaUrl,
-                            inLibrary = lib.inLibrary,
-                            dateAdded = lib.dateAdded,
-                            title = lib.title,
-                            author = lib.author,
-                            artist = lib.artist,
-                            description = lib.description,
-                            genres = lib.genres,
-                            status = lib.status,
-                            thumbnailUrl = lib.thumbnailUrl,
-                            categoryIds = lib.categoryIds,
-                            revision = lib.revision,
-                            seq = lib.seq,
-                            editedAt = lib.editedAt,
-                            updatedBy = lib.updatedBy,
-                        ),
+                    val entry = RemoteLibraryEntry(
+                        sourceId = lib.sourceId,
+                        mangaUrl = lib.mangaUrl,
+                        inLibrary = lib.inLibrary,
+                        dateAdded = lib.dateAdded,
+                        title = lib.title,
+                        author = lib.author,
+                        artist = lib.artist,
+                        description = lib.description,
+                        genres = lib.genres,
+                        status = lib.status,
+                        thumbnailUrl = lib.thumbnailUrl,
+                        categoryIds = lib.categoryIds,
+                        revision = lib.revision,
+                        seq = lib.seq,
+                        editedAt = lib.editedAt,
+                        updatedBy = lib.updatedBy,
                     )
+                    applyRemoteLibrary(entry)
+                    if (entry.inLibrary) {
+                        pulledLibraryEntries += entry
+                    }
                 }
             }
 
@@ -663,8 +718,10 @@ class SyncEngine(
 
             afterSeq = maxOf(afterSeq, response.latestSeq)
             q.updateSyncMetaSeq(last_seq = afterSeq, last_sync_at = nowMs())
+            _status.value = _status.value.copy(lastSeq = afterSeq)
             if (!response.hasMore) break
         }
+        return pulledLibraryEntries
     }
 
     private suspend fun applyRemoteCategory(remote: RemoteCategoryRecord) {
@@ -722,7 +779,7 @@ class SyncEngine(
     }
 
     companion object {
-        const val MAX_PUSH_BATCH = 10
-        const val MAX_PULL_LIMIT = 50
+        const val MAX_PUSH_BATCH = 25
+        const val MAX_PULL_LIMIT = 100
     }
 }

@@ -4,19 +4,28 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import co.touchlab.kermit.Logger
+import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.database.models.Category
 import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.data.database.models.MangaImpl
+import eu.kanade.tachiyomi.data.database.models.copyFrom
+import eu.kanade.tachiyomi.data.database.models.prepareCoverUpdate
 import eu.kanade.tachiyomi.data.preference.PreferencesHelper
 import eu.kanade.tachiyomi.domain.manga.models.Manga
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.SourceManager
+import eu.kanade.tachiyomi.util.chapter.syncChaptersWithSource
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -28,6 +37,7 @@ import yokai.domain.chapter.interactor.UpdateChapter
 import yokai.domain.chapter.models.ChapterUpdate
 import yokai.domain.manga.MangaRepository
 import yokai.domain.manga.interactor.GetManga
+import yokai.domain.manga.interactor.UpdateManga
 import yokai.domain.manga.models.MangaUpdate
 import yokai.sync.CategoryIdGenerator
 import yokai.sync.ChapterPositionStore
@@ -76,9 +86,13 @@ object AndroidSyncManager {
     private lateinit var getManga: GetManga
     private lateinit var getChapter: GetChapter
     private lateinit var updateChapter: UpdateChapter
+    private lateinit var updateManga: UpdateManga
     private lateinit var mangaRepository: MangaRepository
     private lateinit var categoryRepository: CategoryRepository
     private lateinit var getCategories: GetCategories
+    private lateinit var sourceManager: SourceManager
+    private lateinit var coverCache: CoverCache
+    private val hydrationMutex = Mutex()
 
     fun init(context: Context) {
         if (initialized) return
@@ -90,9 +104,12 @@ object AndroidSyncManager {
             getManga = Injekt.get()
             getChapter = Injekt.get()
             updateChapter = Injekt.get()
+            updateManga = Injekt.get()
             mangaRepository = Injekt.get()
             categoryRepository = Injekt.get()
             getCategories = Injekt.get()
+            sourceManager = Injekt.get()
+            coverCache = Injekt.get()
 
             positionStore = ChapterPositionStore(SyncDriverFactory(appCtx).createDriver())
             configStore = SyncConfigStore(appCtx)
@@ -345,12 +362,6 @@ object AndroidSyncManager {
                         inLibrary = manga.favorite,
                         dateAdded = manga.date_added,
                         title = manga.ogTitle.ifBlank { manga.title },
-                        author = manga.ogAuthor ?: manga.author,
-                        artist = manga.ogArtist ?: manga.artist,
-                        description = manga.ogDesc ?: manga.description,
-                        genres = manga.ogGenre ?: manga.genre,
-                        status = manga.ogStatus,
-                        thumbnailUrl = manga.thumbnail_url,
                         localCategoryIds = categoryIds,
                         editedAt = now,
                     )
@@ -431,9 +442,9 @@ object AndroidSyncManager {
 
     private class AndroidLocalSyncBridge : SyncLocalChapterBridge {
         override suspend fun snapshotExistingProgress(): List<ChapterProgressSnapshot> {
-            val allManga = getManga.awaitAll()
+            val libraryManga = mangaRepository.getFavorites()
             val out = mutableListOf<ChapterProgressSnapshot>()
-            for (manga in allManga) {
+            for (manga in libraryManga) {
                 val chapters = getChapter.awaitAll(manga, filterScanlators = false)
                 for (ch in chapters) {
                     val page = ch.last_page_read.coerceAtLeast(0)
@@ -506,12 +517,6 @@ object AndroidSyncManager {
                     inLibrary = true,
                     dateAdded = manga.date_added,
                     title = manga.ogTitle.ifBlank { manga.title },
-                    author = manga.ogAuthor ?: manga.author,
-                    artist = manga.ogArtist ?: manga.artist,
-                    description = manga.ogDesc ?: manga.description,
-                    genres = manga.ogGenre ?: manga.genre,
-                    status = manga.ogStatus,
-                    thumbnailUrl = manga.thumbnail_url,
                     localCategoryIds = catIds,
                 )
             }
@@ -609,6 +614,71 @@ object AndroidSyncManager {
                     mangaId,
                     if (entry.inLibrary) mappedLocalCategoryIds.distinct() else emptyList(),
                 )
+            }
+        }
+
+        override suspend fun onRemoteLibrarySynced(entries: List<RemoteLibraryEntry>) {
+            val targets = entries.filter { it.inLibrary }.map { it.sourceId to it.mangaUrl }.distinct()
+            if (targets.isEmpty()) return
+            scope.launch {
+                hydrateTargetsFromSources(targets)
+            }
+        }
+    }
+
+    private suspend fun hydrateTargetsFromSources(targets: List<Pair<Long, String>>) = hydrationMutex.withLock {
+        for ((sourceId, mangaUrl) in targets) {
+            val manga = mangaRepository.getMangaByUrlAndSource(mangaUrl, sourceId) ?: continue
+            if (!manga.favorite) continue
+            val existingChapters = getChapter.awaitAll(manga, filterScanlators = false)
+            if (manga.initialized && existingChapters.isNotEmpty()) {
+                applyPendingForManga(manga)
+                continue
+            }
+            val source = sourceManager.get(manga.source) as? CatalogueSource ?: continue
+            try {
+                val combined = runCatching {
+                    source.getMangaUpdate(
+                        manga = manga.copy(),
+                        chapters = existingChapters,
+                        fetchDetails = true,
+                        fetchChapters = true,
+                    )
+                }
+                val networkManga = combined.getOrNull()?.manga ?: runCatching {
+                    source.getMangaUpdate(
+                        manga = manga.copy(),
+                        chapters = emptyList(),
+                        fetchDetails = true,
+                        fetchChapters = false,
+                    ).manga
+                }.getOrNull()
+                if (networkManga != null) {
+                    manga.prepareCoverUpdate(coverCache, networkManga, false)
+                    if ((manga.ogTitle.isBlank() || manga.ogTitle == manga.url) && networkManga.title.isNotBlank()) {
+                        manga.ogTitle = networkManga.title
+                    }
+                    manga.copyFrom(networkManga)
+                    manga.initialized = true
+                    updateManga.await(manga.toMangaUpdate())
+                }
+
+                val networkChapters = combined.getOrNull()?.chapters ?: runCatching {
+                    source.getMangaUpdate(
+                        manga = manga.copy(),
+                        chapters = existingChapters,
+                        fetchDetails = false,
+                        fetchChapters = true,
+                    ).chapters
+                }.getOrDefault(emptyList())
+                if (networkChapters.isNotEmpty()) {
+                    syncChaptersWithSource(networkChapters, manga, source)
+                }
+                applyPendingForManga(manga)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Throwable) {
+                Logger.w(err) { "Failed hydrating synced manga ${manga.url} from source ${manga.source}" }
             }
         }
     }

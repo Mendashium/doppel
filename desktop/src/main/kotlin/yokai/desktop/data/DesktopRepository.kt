@@ -148,6 +148,14 @@ class DesktopRepository(dbPath: Path) {
         q.selectMangaById(id).executeAsOneOrNull()
     }
 
+    suspend fun getMangaBySourceAndUrl(sourceId: Long, url: String): Manga? = withContext(Dispatchers.IO) {
+        q.selectMangaBySourceAndUrl(sourceId, url).executeAsOneOrNull()
+    }
+
+    suspend fun getFavoriteMangas(): List<Manga> = withContext(Dispatchers.IO) {
+        q.selectFavoriteMangas().executeAsList()
+    }
+
     suspend fun getOrCreateManga(sourceId: Long, sManga: SManga, initialized: Boolean): Manga =
         withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
@@ -326,12 +334,6 @@ class DesktopRepository(dbPath: Path) {
                 inLibrary = manga.favorite,
                 dateAdded = manga.date_added,
                 title = manga.title,
-                author = manga.author,
-                artist = manga.artist,
-                description = manga.description,
-                genres = manga.genres,
-                status = manga.status.toInt(),
-                thumbnailUrl = manga.thumbnail_url,
                 localCategoryIds = categoryMap[manga._id].orEmpty(),
             )
         }

@@ -1,13 +1,27 @@
 import { authenticateRequest } from "./auth";
-import { applyProgressChange } from "./conflict";
 import {
-  applyCategoryChange,
-  applyLibraryChange,
+  allocateSeqBlock,
+  buildProgressUpsertStatement,
+  isEmptyProgress,
+  mapProgressRowToResult,
+  resolveEmptyFirstSyncProgress,
+  resolveProgressConflict,
+} from "./conflict";
+import {
+  buildCategoryUpsertStatement,
+  buildLibraryUpsertStatement,
   mapCategoryRowToRecord,
   mapLibraryRowToRecord,
+  resolveCategoryConflict,
+  resolveEmptyFirstSyncCategory,
+  resolveEmptyFirstSyncLibrary,
+  resolveLibraryConflict,
 } from "./libraryConflict";
 import type {
+  CategoryChangeResult,
   Env,
+  LibraryChangeResult,
+  ProgressChangeResult,
   PullResponseBody,
   PushRequestBody,
   PushResponseBody,
@@ -17,8 +31,8 @@ import type {
 } from "./types";
 
 /** Safe batch cap tuned for Cloudflare D1 free plan (max 50 queries/invocation, 10 ms CPU). */
-const MAX_PUSH_BATCH = 10;
-const MAX_PULL_LIMIT = 50;
+const MAX_PUSH_BATCH = 25;
+const MAX_PULL_LIMIT = 100;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -182,20 +196,92 @@ export default {
         );
       }
 
-      // Apply categories first, then library entries, then chapter progress.
-      const categoryResults = [];
+      // Batch all fast-path conditional upserts in one D1 round trip with a single seq allocation.
+      type UpsertSlot =
+        | { kind: "category"; outIndex: number; change: (typeof categoryChanges)[number]; seq: number }
+        | { kind: "library"; outIndex: number; change: (typeof libraryChanges)[number]; seq: number }
+        | { kind: "progress"; outIndex: number; change: (typeof progressChanges)[number]; seq: number };
+
+      const categoryResults = new Array<CategoryChangeResult>(categoryChanges.length);
+      const libraryResults = new Array<LibraryChangeResult>(libraryChanges.length);
+      const results = new Array<ProgressChangeResult>(progressChanges.length);
+
+      let seqNeededCount = 0;
       for (const cat of categoryChanges) {
-        categoryResults.push(await applyCategoryChange(env, device, cat, body.clientNow, serverNow));
+        if (!(cat.isFirstSync && cat.deleted)) seqNeededCount++;
       }
-
-      const libraryResults = [];
       for (const lib of libraryChanges) {
-        libraryResults.push(await applyLibraryChange(env, device, lib, body.clientNow, serverNow));
+        if (!(lib.isFirstSync && !lib.inLibrary)) seqNeededCount++;
+      }
+      for (const ch of progressChanges) {
+        if (!(ch.isFirstSync && isEmptyProgress(ch))) seqNeededCount++;
       }
 
-      const results = [];
-      for (const change of progressChanges) {
-        results.push(await applyProgressChange(env, device, change, body.clientNow, serverNow));
+      let nextSeq = await allocateSeqBlock(env, seqNeededCount);
+      const batchSlots: UpsertSlot[] = [];
+      const batchStmts: D1PreparedStatement[] = [];
+
+      for (let i = 0; i < categoryChanges.length; i++) {
+        const cat = categoryChanges[i];
+        if (cat.isFirstSync && cat.deleted) {
+          categoryResults[i] = await resolveEmptyFirstSyncCategory(env, device, cat);
+        } else {
+          const seq = nextSeq++;
+          batchSlots.push({ kind: "category", outIndex: i, change: cat, seq });
+          batchStmts.push(buildCategoryUpsertStatement(env, device, cat, seq, body.clientNow, serverNow));
+        }
+      }
+
+      for (let i = 0; i < libraryChanges.length; i++) {
+        const lib = libraryChanges[i];
+        if (lib.isFirstSync && !lib.inLibrary) {
+          libraryResults[i] = await resolveEmptyFirstSyncLibrary(env, device, lib);
+        } else {
+          const seq = nextSeq++;
+          batchSlots.push({ kind: "library", outIndex: i, change: lib, seq });
+          batchStmts.push(buildLibraryUpsertStatement(env, device, lib, seq, body.clientNow, serverNow));
+        }
+      }
+
+      for (let i = 0; i < progressChanges.length; i++) {
+        const ch = progressChanges[i];
+        if (ch.isFirstSync && isEmptyProgress(ch)) {
+          results[i] = await resolveEmptyFirstSyncProgress(env, device, ch);
+        } else {
+          const seq = nextSeq++;
+          batchSlots.push({ kind: "progress", outIndex: i, change: ch, seq });
+          batchStmts.push(buildProgressUpsertStatement(env, device, ch, seq, body.clientNow, serverNow));
+        }
+      }
+
+      if (batchStmts.length > 0) {
+        const batchOut = await env.DB.batch(batchStmts);
+        for (let idx = 0; idx < batchSlots.length; idx++) {
+          const slot = batchSlots[idx];
+          const firstRow = batchOut[idx]?.results?.[0];
+          if (slot.kind === "category") {
+            categoryResults[slot.outIndex] = firstRow
+              ? {
+                  syncId: slot.change.syncId,
+                  status: "accepted",
+                  record: mapCategoryRowToRecord(firstRow as unknown as StoredCategoryRow),
+                }
+              : await resolveCategoryConflict(env, device, slot.change, slot.seq, body.clientNow, serverNow);
+          } else if (slot.kind === "library") {
+            libraryResults[slot.outIndex] = firstRow
+              ? {
+                  sourceId: slot.change.sourceId,
+                  mangaUrl: slot.change.mangaUrl,
+                  status: "accepted",
+                  record: mapLibraryRowToRecord(firstRow as unknown as StoredLibraryRow),
+                }
+              : await resolveLibraryConflict(env, device, slot.change, slot.seq, body.clientNow, serverNow);
+          } else {
+            results[slot.outIndex] = firstRow
+              ? mapProgressRowToResult(slot.change, "accepted", firstRow as unknown as StoredProgressRow)
+              : await resolveProgressConflict(env, device, slot.change, slot.seq, body.clientNow, serverNow);
+          }
+        }
       }
 
       const responseBody: PushResponseBody = {

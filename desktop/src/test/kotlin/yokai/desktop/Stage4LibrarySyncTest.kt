@@ -157,6 +157,31 @@ class Stage4LibrarySyncTest {
             assertEquals(2, favs.size)
             val phoneEntry = favs.first { it.mangaUrl == "/m/from-phone" }
             assertEquals(listOf(actionCat._id), phoneEntry.localCategoryIds)
+            // Slim library markers omit heavy metadata fields.
+            assertEquals(null, phoneEntry.author)
+            assertEquals(null, phoneEntry.thumbnailUrl)
+
+            // Non-library manga chapters must NOT be collected during initial progress snapshot.
+            val nonLibManga = repo.getOrCreateManga(
+                77L,
+                eu.kanade.tachiyomi.source.model.SManga.create().apply {
+                    url = "/m/non-library"
+                    title = "Non Library"
+                },
+                initialized = true,
+            )
+            val nonLibChapters = repo.syncChapters(
+                nonLibManga,
+                listOf(
+                    eu.kanade.tachiyomi.source.model.SChapter.create().apply {
+                        url = "/c/non-lib-1"
+                        name = "Ch 1"
+                    },
+                ),
+            )
+            repo.saveChapterProgress(nonLibChapters.first()._id, lastPageRead = 5, read = true)
+            val progressSnapshots = bridge.snapshotExistingProgress()
+            assertFalse(progressSnapshots.any { it.mangaUrl == "/m/non-library" })
 
             // Simulate remote deletion marker from Phone
             bridge.applyRemoteLibraryEntry(

@@ -421,3 +421,35 @@ ON CONFLICT(sync_id) DO UPDATE SET
     seq = excluded.seq,
     edited_at = excluded.edited_at,
     updated_by = excluded.updated_by;
+
+clearAllProgressOutbox:
+DELETE FROM sync_outbox;
+
+clearAllLibraryOutbox:
+DELETE FROM sync_library_outbox;
+
+clearAllCategoryOutbox:
+DELETE FROM sync_category_outbox;
+
+clearAllProgressRemoteState:
+DELETE FROM sync_remote_state;
+
+clearAllLibraryRemoteState:
+DELETE FROM sync_library_remote_state;
+
+clearAllCategoryRemoteState:
+DELETE FROM sync_category_remote_state;
+
+clearAllCategoryMap:
+DELETE FROM sync_category_map;
+
+clearAllPendingProgress:
+DELETE FROM pending_remote_progress;
+
+resetSyncMeta:
+UPDATE sync_client_meta
+SET last_seq = 0,
+    first_sync_completed = 0,
+    library_first_sync_completed = 0,
+    last_sync_at = 0
+WHERE id = 1;

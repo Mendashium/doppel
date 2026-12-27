@@ -13,6 +13,7 @@ import yokai.sync.SyncLocalLibraryBridge
 class DesktopLocalSyncBridge(
     private val repository: DesktopRepository,
     private val positionStore: ChapterPositionStore,
+    private val onRemoteLibrarySyncedCallback: suspend (List<RemoteLibraryEntry>) -> Unit = {},
 ) : SyncLocalChapterBridge, SyncLocalLibraryBridge {
     override suspend fun snapshotExistingProgress(): List<ChapterProgressSnapshot> =
         repository.snapshotAllChaptersForSync(positionStore)
@@ -35,4 +36,8 @@ class DesktopLocalSyncBridge(
         entry: RemoteLibraryEntry,
         mappedLocalCategoryIds: List<Long>,
     ) = repository.applyRemoteLibraryEntry(entry, mappedLocalCategoryIds)
+
+    override suspend fun onRemoteLibrarySynced(entries: List<RemoteLibraryEntry>) {
+        onRemoteLibrarySyncedCallback(entries)
+    }
 }

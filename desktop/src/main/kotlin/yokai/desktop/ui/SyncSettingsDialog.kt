@@ -154,8 +154,21 @@ fun SyncSettingsDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    enabled = !status.isSyncing,
+                    onClick = {
+                        scope.launch {
+                            container.syncEngine.resetLocalSyncState()
+                            actionNote = "Cleared local sync queue and cursors."
+                        }
+                    },
+                ) {
+                    Text("Reset Queue")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         },
     )

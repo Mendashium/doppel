@@ -19,6 +19,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -79,6 +81,7 @@ class DesktopAppContainer : AutoCloseable {
     val repoManager: DesktopRepoManager
     val downloadManager: DesktopDownloadManager
     val imageLoader: ImageLoader
+    private val hydrationMutex = Mutex()
 
     init {
         cefManager.registerHooks()
@@ -124,7 +127,13 @@ class DesktopAppContainer : AutoCloseable {
         repository = DesktopRepository(paths.databaseFile)
         positionStore = ChapterPositionStore(SyncDriverFactory(paths.syncDatabaseFile).createDriver())
         syncConfigStore = SyncConfigStore()
-        val syncBridge = DesktopLocalSyncBridge(repository, positionStore)
+        val syncBridge = DesktopLocalSyncBridge(
+            repository = repository,
+            positionStore = positionStore,
+            onRemoteLibrarySyncedCallback = { entries ->
+                hydrateSyncedLibraryEntriesAsync(entries.map { it.sourceId to it.mangaUrl })
+            },
+        )
         syncEngine = SyncEngine(
             positionStore = positionStore,
             configStore = syncConfigStore,
@@ -159,6 +168,8 @@ class DesktopAppContainer : AutoCloseable {
             }
             if (appPreferences.updateLibraryOnStartup.get()) {
                 runCatching { refreshLibraryFromSources() }
+            } else {
+                runCatching { hydrateUninitializedLibraryEntries() }
             }
         }
         appScope.launch {
@@ -220,6 +231,54 @@ class DesktopAppContainer : AutoCloseable {
         return updatedCount
     }
 
+    fun hydrateSyncedLibraryEntriesAsync(targets: List<Pair<Long, String>>) {
+        if (targets.isEmpty()) return
+        appScope.launch {
+            hydrateTargetsFromSources(targets.distinct())
+        }
+    }
+
+    private suspend fun hydrateUninitializedLibraryEntries() {
+        val uninitializedTargets = repository.getFavoriteMangas()
+            .filter { !it.initialized }
+            .map { it.source to it.url }
+        if (uninitializedTargets.isNotEmpty()) {
+            hydrateTargetsFromSources(uninitializedTargets)
+        }
+    }
+
+    private suspend fun hydrateTargetsFromSources(targets: List<Pair<Long, String>>) = hydrationMutex.withLock {
+        for ((sourceId, mangaUrl) in targets) {
+            val existing = repository.getMangaBySourceAndUrl(sourceId, mangaUrl) ?: continue
+            if (existing.initialized && repository.getChapters(existing._id).isNotEmpty()) {
+                syncEngine.applyPendingForManga(sourceId, mangaUrl)
+                continue
+            }
+            val source = repoManager.sourceById(sourceId) ?: continue
+            runCatching {
+                val sManga = eu.kanade.tachiyomi.source.model.SManga.create().apply {
+                    url = existing.url
+                    title = existing.title
+                    thumbnail_url = existing.thumbnail_url
+                    initialized = existing.initialized
+                }
+                val update = source.getMangaUpdate(
+                    manga = sManga,
+                    chapters = emptyList(),
+                    fetchDetails = true,
+                    fetchChapters = true,
+                )
+                val updatedManga = repository.getOrCreateManga(
+                    sourceId,
+                    update.manga.apply { url = mangaUrl },
+                    initialized = true,
+                )
+                repository.syncChapters(updatedManga, update.chapters)
+                syncEngine.applyPendingForManga(updatedManga.source, updatedManga.url)
+            }
+        }
+    }
+
     private suspend fun enqueueLibrarySnapshotForManga(manga: Manga, categoryIds: List<Long>) {
         syncEngine.enqueueLocalLibraryChange(
             sourceId = manga.source,
@@ -227,12 +286,6 @@ class DesktopAppContainer : AutoCloseable {
             inLibrary = manga.favorite,
             dateAdded = manga.date_added,
             title = manga.title,
-            author = manga.author,
-            artist = manga.artist,
-            description = manga.description,
-            genres = manga.genres,
-            status = manga.status.toInt(),
-            thumbnailUrl = manga.thumbnail_url,
             localCategoryIds = categoryIds,
         )
     }
@@ -307,12 +360,6 @@ class DesktopAppContainer : AutoCloseable {
                 inLibrary = entry.inLibrary,
                 dateAdded = entry.dateAdded,
                 title = entry.title,
-                author = entry.author,
-                artist = entry.artist,
-                description = entry.description,
-                genres = entry.genres,
-                status = entry.status,
-                thumbnailUrl = entry.thumbnailUrl,
                 localCategoryIds = entry.localCategoryIds.filterNot { it == categoryId },
             )
         }

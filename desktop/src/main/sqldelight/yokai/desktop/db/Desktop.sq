@@ -205,7 +205,8 @@ selectAllMangaChaptersForSync:
 SELECT manga.source, manga.url AS manga_url, chapter.url AS chapter_url,
        chapter.read, chapter.bookmark, chapter.last_page_read
 FROM chapter
-INNER JOIN manga ON chapter.manga_id = manga._id;
+INNER JOIN manga ON chapter.manga_id = manga._id
+WHERE manga.favorite = 1;
 
 -- Categories & library membership
 selectAllCategories:
@@ -255,5 +256,5 @@ ON CONFLICT(source, url) DO UPDATE SET
     author = COALESCE(excluded.author, manga.author),
     description = COALESCE(excluded.description, manga.description),
     genres = COALESCE(excluded.genres, manga.genres),
-    status = excluded.status,
+    status = CASE WHEN manga.initialized = 1 THEN manga.status ELSE excluded.status END,
     thumbnail_url = COALESCE(excluded.thumbnail_url, manga.thumbnail_url);

@@ -310,4 +310,113 @@ describe("Categories permanent IDs, renames, deletions, and unified pull paginat
     );
     expect(extra.status).toBe("accepted");
   });
+
+  it("handles a 25-item mixed batch in one push and preserves status on slim library updates", async () => {
+    const env = makeTestEnv();
+    const pcToken = "pc-batch-token-0123456789abcdef";
+    const phoneToken = "phone-batch-token-0123456789abcd";
+
+    await env.DB.prepare(
+      "INSERT INTO devices (device_id, name, key_hash, created_at) VALUES (?, ?, ?, ?)",
+    )
+      .bind("dev_pc", "Windows PC", await sha256Hex(pcToken), 1000)
+      .run();
+    await env.DB.prepare(
+      "INSERT INTO devices (device_id, name, key_hash, created_at) VALUES (?, ?, ?, ?)",
+    )
+      .bind("dev_phone", "Android Phone", await sha256Hex(phoneToken), 1000)
+      .run();
+
+    const now = 600_000;
+
+    // Seed an entry with status = 2 (completed)
+    await worker.fetch(
+      new Request("https://sync.test/sync/push", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${pcToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          clientNow: now,
+          libraryChanges: [
+            {
+              sourceId: 5,
+              mangaUrl: "/m/status-keep",
+              inLibrary: true,
+              dateAdded: now,
+              title: "Keep Status",
+              status: 2,
+              categoryIds: [],
+              baseRevision: 0,
+              editedAt: now,
+            },
+          ],
+        }),
+      }),
+      env,
+    );
+
+    // Push a 25-item batch: 1 category, 1 slim library update (status=0), and 23 progress changes
+    const changes = Array.from({ length: 23 }, (_, i) => ({
+      sourceId: 5,
+      mangaUrl: "/m/status-keep",
+      chapterUrl: `/c/${i + 1}`,
+      read: true,
+      bookmark: false,
+      pageNumber: i + 1,
+      offsetFraction: 0.5,
+      baseRevision: 0,
+      editedAt: now + 50 + i,
+    }));
+
+    const batchRes = await worker.fetch(
+      new Request("https://sync.test/sync/push", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${phoneToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          clientNow: now + 100,
+          categoryChanges: [
+            {
+              syncId: "cat-batch-1",
+              name: "Batch Cat",
+              sortOrder: 0,
+              flags: 0,
+              deleted: false,
+              baseRevision: 0,
+              editedAt: now + 40,
+            },
+          ],
+          libraryChanges: [
+            {
+              sourceId: 5,
+              mangaUrl: "/m/status-keep",
+              inLibrary: true,
+              dateAdded: now,
+              title: "Keep Status",
+              status: 0,
+              categoryIds: ["cat-batch-1"],
+              baseRevision: 1,
+              editedAt: now + 45,
+            },
+          ],
+          changes,
+        }),
+      }),
+      env,
+    );
+    expect(batchRes.status).toBe(200);
+    const batchJson = (await batchRes.json()) as PushResponseBody;
+    expect(batchJson.categoryResults).toHaveLength(1);
+    expect(batchJson.libraryResults).toHaveLength(1);
+    expect(batchJson.results).toHaveLength(23);
+    expect(batchJson.libraryResults[0].status).toBe("accepted");
+    expect(batchJson.libraryResults[0].record.status).toBe(2);
+    expect(batchJson.libraryResults[0].record.categoryIds).toEqual(["cat-batch-1"]);
+    expect(batchJson.results.every((r) => r.status === "accepted")).toBe(true);
+    expect(batchJson.results[22].record.seq).toBe(26);
+  });
 });
